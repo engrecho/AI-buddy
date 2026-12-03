@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter, Routes, Route, Navigate, useSearchParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 
-const LoginPage = lazy(() => import("./pages/LoginPage"));
 const Index = lazy(() => import("./pages/Index"));
 const SharedVisitPage = lazy(() => import("./pages/SharedVisitPage"));
 
@@ -22,7 +21,7 @@ function PageLoader() {
   );
 }
 
-// ── 路由守卫：未登录跳转到落地页 ───────────────────────────
+// ── 路由守卫：未登录跳转到统一登录 ─────────────────────────
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
   if (loading) {
@@ -33,7 +32,9 @@ function ProtectedRoute({ children }) {
     );
   }
   if (!user) {
-    window.location.replace("/landing.html");
+    window.location.replace(
+      'https://auth.bajiaolu.cn/login?redirect=' + encodeURIComponent(window.location.href)
+    );
     return null;
   }
   return children;
@@ -57,7 +58,6 @@ const App = () => (
         <HashRouter>
           <Suspense fallback={<PageLoader />}>
             <Routes>
-              <Route path="/login" element={<LoginPage />} />
               <Route path="/shared/visits/:token" element={<SharedVisitPage />} />
               {/* 主路由：所有功能都在 Index 内通过 ?tab= 和 ?id= 控制 */}
               <Route path="/" element={<ProtectedRoute><Index /></ProtectedRoute>} />
