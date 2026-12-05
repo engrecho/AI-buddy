@@ -2586,6 +2586,27 @@ app.get('/api/loans/summary', authMiddleware, async (req, res) => {
     const monthTotal = monthPayments.reduce((s, p) => s + parseFloat(p.due_amount || 0), 0);
     const overdueTotal = overdue.reduce((s, p) => s + parseFloat(p.due_amount || 0), 0);
 
+    // 各贷款的还款进度（已还期数 / 剩余期数），供列表页直接展示剩余期数
+    const [progressRows] = await pool.query(
+      `SELECT loan_id,
+              COUNT(*) AS total,
+              SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid
+       FROM loan_payments
+       WHERE user_id = ?
+       GROUP BY loan_id`,
+      [req.user.id]
+    );
+    const progressByLoan = progressRows.map(r => {
+      const total = Number(r.total) || 0;
+      const paid = Number(r.paid) || 0;
+      return {
+        loan_id: r.loan_id,
+        total_installments: total,
+        paid_installments: paid,
+        remaining_installments: Math.max(0, total - paid),
+      };
+    });
+
     return res.json({
       data: {
         month_payments: monthPayments.map(p => transformRow('loan_payments', p)),
@@ -2601,6 +2622,8 @@ app.get('/api/loans/summary', authMiddleware, async (req, res) => {
         month_due_count: monthAgg[0].due_count || 0,
         // 各贷款最近一次应还日期与金额
         next_by_loan: nextByLoan,
+        // 各贷款还款进度（剩余期数）
+        progress_by_loan: progressByLoan,
       },
       error: null,
     });

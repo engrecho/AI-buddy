@@ -151,7 +151,7 @@ function LoanFormDialog({ open, onClose, onSubmit, initial, initialPayments }) {
   const [form, setForm] = useState({
     name: '', loan_type: 'other', institution: '', principal: '',
     annual_rate: '', term_months: '', repayment_method: 'equal_payment', monthly_payment: '',
-    start_date: todayLocal(), repayment_day: 1, notes: '',
+    start_date: todayLocal(), repayment_day: 1, status: 'active', notes: '',
   });
   // 还款计划模式：auto（自动计算）| manual（手动录入）
   const [scheduleMode, setScheduleMode] = useState('auto');
@@ -170,6 +170,7 @@ function LoanFormDialog({ open, onClose, onSubmit, initial, initialPayments }) {
         repayment_method: initial.repayment_method || 'equal_payment',
         start_date: dateLocal(initial.start_date) || todayLocal(),
         repayment_day: initial.repayment_day || 1,
+        status: initial.status || 'active',
         notes: initial.notes || '',
       });
       // 编辑时，用已有还款计划回填手动金额
@@ -180,7 +181,7 @@ function LoanFormDialog({ open, onClose, onSubmit, initial, initialPayments }) {
       setForm({
         name: '', loan_type: 'other', institution: '', principal: '',
         annual_rate: '', term_months: '', repayment_method: 'equal_payment',
-        start_date: todayLocal(), repayment_day: 1, notes: '',
+        start_date: todayLocal(), repayment_day: 1, status: 'active', notes: '',
       });
       setManualAmounts([]);
     }
@@ -333,6 +334,16 @@ function LoanFormDialog({ open, onClose, onSubmit, initial, initialPayments }) {
               <label className="text-xs text-gray-500 mb-1 block">每月还款日</label>
               <Input type="number" min="1" max="31" value={form.repayment_day} onChange={e => set('repayment_day', e.target.value)} />
             </div>
+          </div>
+          <div>
+            <label className="text-xs text-gray-500 mb-1 block">贷款状态</label>
+            <Select value={form.status} onValueChange={v => set('status', v)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {Object.entries(LOAN_STATUS).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <p className="text-[11px] text-gray-400 mt-1">全部期次还完后可改为「已结清」，已结清的贷款在列表中默认折叠</p>
           </div>
 
           {/* 还款计划模式切换 */}
@@ -716,6 +727,8 @@ export default function FinancePage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [loanSummary, setLoanSummary] = useState(null);
   const [expandedPaymentId, setExpandedPaymentId] = useState(null);
+  // 已结清/已关闭的贷款默认折叠，按需展开
+  const [showSettled, setShowSettled] = useState(false);
 
   const loadLoans = useCallback(async () => {
     setLoading(true);
@@ -884,6 +897,27 @@ export default function FinancePage() {
     }
   };
 
+  // 一键修改贷款状态（还款中 / 已结清 / 已关闭）
+  const setLoanStatus = async (loan, status) => {
+    if (!loan) return;
+    try {
+      const r = await api(`/api/loans?filter=eq:id:${loan.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      if (r.error) { toast.error(r.error.message || '修改状态失败'); return; }
+      toast.success(`已改为「${LOAN_STATUS[status] || status}」`);
+      setLoans(prev => prev.map(l => (String(l.id) === String(loan.id) ? { ...l, status } : l)));
+      if (selectedLoan && String(selectedLoan.id) === String(loan.id)) {
+        setSelectedLoan(prev => ({ ...prev, status }));
+        loadLoanDetail(loan.id);
+      }
+      loadLoans();
+    } catch {
+      toast.error('修改状态失败');
+    }
+  };
+
   // ── 聚合 tab：贷款 / 保险 ─────────────────────────────────
   const [activeSection, setActiveSection] = useState('loan');
   const [members, setMembers] = useState([]);
@@ -1007,7 +1041,28 @@ export default function FinancePage() {
             <Badge style={{ backgroundColor: '#bbea3b33', color: '#5a7a00' }}>
               {LOAN_STATUS[loanDetail.status] || loanDetail.status}
             </Badge>
+            {loanDetail.status === 'paid_off' ? (
+              <Button size="sm" variant="outline" onClick={() => setLoanStatus(loanDetail, 'active')}>
+                改回还款中
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                onClick={() => setLoanStatus(loanDetail, 'paid_off')}
+                style={{ backgroundColor: '#5a7a00' }}
+                className="text-white hover:opacity-90"
+              >
+                标记已结清
+              </Button>
+            )}
           </div>
+
+          {/* 已结清提示：全部期次还完时给出建议 */}
+          {loanDetail.status !== 'paid_off' && (s.remaining_installments || 0) === 0 && (
+            <div className="bg-[#f4fbdc] border border-[#dcefa8] rounded-lg px-3 py-2 text-xs text-[#4b6b00]">
+              所有期次已还完，可点右上角「标记已结清」归档这笔贷款。
+            </div>
+          )}
 
           {/* 身份卡：来源 / 类型 / 还款方式 */}
           <div className="bg-white rounded-lg border border-gray-100 p-4">
@@ -1346,64 +1401,113 @@ export default function FinancePage() {
                 <p className="text-xs text-gray-300 mt-1">点击右上角「新增贷款」开始记录</p>
               </div>
             ) : (
-              <div className="space-y-3">
-                {loans.map(loan => {
+              (() => {
+                const activeList = loans.filter(l => l.status !== 'paid_off' && l.status !== 'closed');
+                const settledList = loans.filter(l => l.status === 'paid_off' || l.status === 'closed');
+                const renderLoanCard = (loan, muted = false) => {
                   const nextDue = (loanSummary?.next_by_loan || []).find(n => String(n.loan_id) === String(loan.id));
+                  const prog = (loanSummary?.progress_by_loan || []).find(p => String(p.loan_id) === String(loan.id));
+                  const totalIns = prog?.total_installments ?? loan.term_months ?? 0;
+                  const remainingIns = prog?.remaining_installments ?? (loan.status === 'paid_off' ? 0 : totalIns);
+                  const allPaid = remainingIns === 0;
                   return (
-                  <div key={loan.id}
-                    onClick={() => handleSelectLoan(loan)}
-                    className="bg-white rounded-lg border border-gray-100 p-4 cursor-pointer hover:shadow-md active:scale-[0.99] transition-all">
-                    <div className="flex items-start justify-between mb-2">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="font-medium text-gray-800 truncate">{loan.name}</span>
-                          <Badge style={{ backgroundColor: '#bbea3b33', color: '#5a7a00' }}>
-                            {LOAN_TYPES[loan.loan_type] || loan.loan_type}
-                          </Badge>
-                          <Badge variant="outline" className="text-xs">
-                            {LOAN_STATUS[loan.status] || loan.status}
-                          </Badge>
+                    <div key={loan.id}
+                      onClick={() => handleSelectLoan(loan)}
+                      className={`bg-white rounded-lg border border-gray-100 p-4 cursor-pointer hover:shadow-md active:scale-[0.99] transition-all ${muted ? 'opacity-70' : ''}`}>
+                      <div className="flex items-start justify-between mb-2">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
+                            <span className="font-medium text-gray-800 truncate">{loan.name}</span>
+                            <Badge style={{ backgroundColor: '#bbea3b33', color: '#5a7a00' }}>
+                              {LOAN_TYPES[loan.loan_type] || loan.loan_type}
+                            </Badge>
+                            <Badge
+                              variant="outline"
+                              className="text-xs"
+                              style={loan.status === 'paid_off' ? { borderColor: '#d1d5db', color: '#6b7280' } : undefined}
+                            >
+                              {LOAN_STATUS[loan.status] || loan.status}
+                            </Badge>
+                          </div>
+                          <div className="text-xs text-gray-400">{loan.institution || '—'}</div>
                         </div>
-                        <div className="text-xs text-gray-400">{loan.institution || '—'}</div>
-                      </div>
-                      <div className="flex gap-1 flex-shrink-0">
-                        <button onClick={(e) => { e.stopPropagation(); openLoanEdit(loan); }}
-                          className="p-1.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600">
-                          <Wallet className="w-3.5 h-3.5" />
-                        </button>
-                        <button onClick={(e) => { e.stopPropagation(); setDeleteTarget(loan); }}
-                          className="p-1.5 rounded hover:bg-red-50 text-gray-400 hover:text-red-500">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 text-sm">
-                      <div>
-                        <div className="text-xs text-gray-400">本金</div>
-                        <div className="font-medium text-gray-700"><Money value={loan.principal} /></div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-gray-400">实际年化(IRR)</div>
-                        <div className="font-medium text-gray-700">
-                          {loan.effective_rate != null ? loan.effective_rate.toFixed(2) + '%' : '—'}
+                        <div className="flex gap-1 flex-shrink-0">
+                          <button onClick={(e) => { e.stopPropagation(); openLoanEdit(loan); }}
+                            className="p-1.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600">
+                            <Wallet className="w-3.5 h-3.5" />
+                          </button>
+                          <button onClick={(e) => { e.stopPropagation(); setDeleteTarget(loan); }}
+                            className="p-1.5 rounded hover:bg-red-50 text-gray-400 hover:text-red-500">
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
-                      <div>
-                        <div className="text-xs text-gray-400">期数</div>
-                        <div className="font-medium text-gray-700">{loan.term_months} 月</div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+                        <div>
+                          <div className="text-xs text-gray-400">本金</div>
+                          <div className="font-medium text-gray-700"><Money value={loan.principal} /></div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-gray-400">剩余期数</div>
+                          <div className={`font-medium ${allPaid ? 'text-green-600' : 'text-orange-600'}`}>
+                            {remainingIns}<span className="text-xs font-normal text-gray-400"> / {totalIns} 期</span>
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-gray-400">实际年化(IRR)</div>
+                          <div className="font-medium text-gray-700">
+                            {loan.effective_rate != null ? loan.effective_rate.toFixed(2) + '%' : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-gray-400">期限</div>
+                          <div className="font-medium text-gray-700">{loan.term_months} 月</div>
+                        </div>
                       </div>
+                      {/* 最近一次应还日期 */}
+                      {!allPaid && nextDue && nextDue.next_due_date && (
+                        <div className="mt-2 pt-2 border-t border-gray-50 flex items-center justify-between text-xs">
+                          <span className="text-gray-400">下次应还 {formatDate(nextDue.next_due_date)}</span>
+                          <span className="font-medium text-orange-600"><Money value={nextDue.next_due_amount} /></span>
+                        </div>
+                      )}
+                      {/* 全部还完但状态仍是还款中：给一键结清 */}
+                      {!muted && allPaid && loan.status === 'active' && (
+                        <div className="mt-2 pt-2 border-t border-gray-50 flex items-center justify-between text-xs">
+                          <span className="text-gray-400">全部期次已还完</span>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setLoanStatus(loan, 'paid_off'); }}
+                            className="text-xs px-2 py-1 rounded-md font-medium text-white"
+                            style={{ backgroundColor: '#5a7a00' }}
+                          >
+                            标记已结清
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    {/* 最近一次应还日期 */}
-                    {nextDue && nextDue.next_due_date && (
-                      <div className="mt-2 pt-2 border-t border-gray-50 flex items-center justify-between text-xs">
-                        <span className="text-gray-400">下次应还 {formatDate(nextDue.next_due_date)}</span>
-                        <span className="font-medium text-orange-600"><Money value={nextDue.next_due_amount} /></span>
+                  );
+                };
+                return (
+                  <>
+                    <div className="space-y-3">
+                      {activeList.map(l => renderLoanCard(l, false))}
+                    </div>
+
+                    {settledList.length > 0 && (
+                      <div className="space-y-3">
+                        <button
+                          onClick={() => setShowSettled(v => !v)}
+                          className="w-full flex items-center justify-between px-3 py-2 bg-white rounded-lg border border-gray-100 text-xs text-gray-500 hover:text-gray-700"
+                        >
+                          <span className="font-medium">已结清 / 已关闭 {settledList.length} 笔</span>
+                          <span>{showSettled ? '收起 ▲' : '展开查看 ▼'}</span>
+                        </button>
+                        {showSettled && settledList.map(l => renderLoanCard(l, true))}
                       </div>
                     )}
-                  </div>
-                  );
-                })}
-              </div>
+                  </>
+                );
+              })()
             )}
           </div>
         )}
