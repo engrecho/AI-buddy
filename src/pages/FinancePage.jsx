@@ -478,6 +478,8 @@ function LoanFormDialog({ open, onClose, onSubmit, initial, initialPayments }) {
 
 // ── 保险常量 ────────────────────────────────────────────────
 const INSURANCE_TYPE_OPTIONS = [
+  { value: 'social_medical', label: '医保' },
+  { value: 'puhui', label: '普惠保' },
   { value: 'medical', label: '医疗险' },
   { value: 'critical_illness', label: '重疾险' },
   { value: 'life', label: '寿险' },
@@ -511,6 +513,7 @@ function paymentFrequencyLabel(v) {
 function InsuranceTypeBadge({ type }) {
   const opt = INSURANCE_TYPE_OPTIONS.find(o => o.value === type);
   const colorMap = {
+    social_medical: '#e3f0ff', puhui: '#e6f7f1',
     medical: '#e0f7e9', critical_illness: '#fde8e8', life: '#e8eefd',
     annuity: '#fdf3e7', property: '#eef1f5', accident: '#fdf0e7',
     auto: '#e6f4f7', other: '#f1f1f1',
