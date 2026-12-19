@@ -1600,8 +1600,12 @@ export default function FinancePage() {
                           {(ins.coverage_amount != null || ins.annual_premium != null || ins.payment_frequency) && (
                             <div className="text-xs text-gray-500 mt-1 flex items-center gap-3 flex-wrap">
                               {ins.coverage_amount != null && <span>保额：{formatMoney(ins.coverage_amount)}</span>}
-                              {ins.annual_premium != null && <span>年保费：{formatMoney(ins.annual_premium)}</span>}
-                              {ins.payment_frequency && <span>{paymentFrequencyLabel(ins.payment_frequency)}</span>}
+                              {ins.annual_premium != null && (
+                                <span>
+                                  保费：{formatMoney(ins.annual_premium)}
+                                  {ins.payment_frequency ? `（${paymentFrequencyLabel(ins.payment_frequency)}）` : ''}
+                                </span>
+                              )}
                             </div>
                           )}
                           {(ins.effective_date || ins.expiry_date) && (
