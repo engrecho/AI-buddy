@@ -109,6 +109,7 @@ export const TABLE_COLUMNS = {
     'coverage_amount', 'insurance_period', 'coverage_terms', 'riders',
     'annual_premium', 'payment_frequency', 'payment_term',
     'next_payment_amount', 'next_payment_date', 'bank_name', 'bank_account',
+    'auto_debit', 'pay_channel', 'pay_url',
     'effective_date', 'expiry_date',
     'auto_renew', 'beneficiary', 'beneficiary_ratio',
     'social_security', 'contract_status',
@@ -168,5 +169,5 @@ export const BOOLEAN_COLUMNS = {
   rss_articles: ['is_read', 'is_starred'],
   vault_items: ['is_active'],
   health_visits: ['is_reimbursed'],
-  health_insurances: ['auto_renew'],
+  health_insurances: ['auto_renew', 'auto_debit'],
 };

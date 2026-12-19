@@ -2633,6 +2633,27 @@ app.get('/api/loans/summary', authMiddleware, async (req, res) => {
   }
 });
 
+// 保单 PDF 只读预览（本地归档件；支持 ?token= 以便 iframe/新窗口打开）
+const POLICIES_DIR = path.join(__dirname, '..', 'data', 'policies');
+app.get('/api/policy_file', authMiddleware, async (req, res) => {
+  try {
+    const name = path.basename(String(req.query.name || ''));
+    if (!name || !name.toLowerCase().endsWith('.pdf')) {
+      return res.status(400).json({ error: 'invalid file' });
+    }
+    const fp = path.join(POLICIES_DIR, name);
+    if (!fp.startsWith(POLICIES_DIR + path.sep) || !fs.existsSync(fp)) {
+      return res.status(404).json({ error: 'not found' });
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="policy.pdf"`);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    fs.createReadStream(fp).pipe(res);
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // 保险汇总（本月待缴、临近续保）
 app.get('/api/insurances/summary', authMiddleware, async (req, res) => {
   try {

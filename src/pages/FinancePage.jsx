@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Wallet, Plus, ChevronLeft, Trash2, CheckCircle2, Clock, AlertCircle, TrendingDown, Calendar, Shield, Users, Pencil } from 'lucide-react';
+import { Wallet, Plus, ChevronLeft, Trash2, CheckCircle2, Clock, AlertCircle, TrendingDown, Calendar, Shield, Users, Pencil, FileText, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -549,6 +549,49 @@ function InsuranceStatusBadge({ status }) {
   return <span className="text-xs font-medium" style={{ color: colorMap[status] || '#6b7280' }}>{text}</span>;
 }
 
+// ── 保单 PDF 本地文件名 / 访问地址 ─────────────────────────
+function policyFileName(p) {
+  if (!p) return '';
+  const str = String(p).replace(/^server:/, '');
+  const i = str.lastIndexOf('/');
+  return i >= 0 ? str.slice(i + 1) : str;
+}
+
+function policyFileUrl(p) {
+  const name = policyFileName(p);
+  if (!name) return '';
+  let token = '';
+  try { token = localStorage.getItem('ai_buddy_token') || ''; } catch {}
+  return `/api/policy_file?name=${encodeURIComponent(name)}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+}
+
+// ── 保单 PDF 预览 ───────────────────────────────────────────
+function InsurancePdfDialog({ open, onClose, title, src, externalUrl }) {
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="w-full max-w-4xl mx-auto rounded-none sm:rounded-xl h-[92dvh] sm:h-[88dvh] p-0 gap-0 flex flex-col">
+        <DialogHeader className="px-4 py-3 border-b border-gray-100 flex-row items-center justify-between space-y-0">
+          <DialogTitle className="text-sm font-medium truncate pr-4">{title || '电子保单'}</DialogTitle>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {externalUrl && (
+              <a href={externalUrl} target="_blank" rel="noreferrer" className="text-xs text-[#5a7a00] underline">原链</a>
+            )}
+            {src && (
+              <a href={src} target="_blank" rel="noreferrer" className="text-xs text-[#5a7a00] underline">新窗口打开</a>
+            )}
+            <button onClick={onClose} className="text-xs text-gray-400 hover:text-gray-600">关闭</button>
+          </div>
+        </DialogHeader>
+        {src ? (
+          <iframe src={src} title={title || '电子保单'} className="flex-1 w-full border-0 bg-gray-50" />
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-sm text-gray-400">没有可用的保单文件</div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ── 保险表单分区标题 ────────────────────────────────────────
 function FormSection({ title, children }) {
   return (
@@ -569,6 +612,7 @@ function InsuranceFormDialog({ open, onClose, onSubmit, initial, members = [] })
     effective_date: '', expiry_date: '', payment_frequency: 'yearly', payment_term: '',
     annual_premium: '', next_payment_amount: '', next_payment_date: '',
     bank_name: '', bank_account: '', auto_renew: false,
+    auto_debit: false, pay_channel: '', pay_url: '',
     beneficiary: '', beneficiary_ratio: '',
     broker_name: '', broker_phone: '', claim_hotline: '', claim_process: '',
     e_policy_url: '', e_policy_path: '',
@@ -605,6 +649,9 @@ function InsuranceFormDialog({ open, onClose, onSubmit, initial, members = [] })
           bank_name: n.bank_name || '',
           bank_account: n.bank_account || '',
           auto_renew: !!n.auto_renew,
+          auto_debit: !!n.auto_debit,
+          pay_channel: n.pay_channel || '',
+          pay_url: n.pay_url || '',
           beneficiary: n.beneficiary || '',
           beneficiary_ratio: n.beneficiary_ratio != null ? String(n.beneficiary_ratio) : '',
           broker_name: n.broker_name || '',
@@ -815,6 +862,18 @@ function InsuranceFormDialog({ open, onClose, onSubmit, initial, members = [] })
               <Switch checked={form.auto_renew} onCheckedChange={v => set('auto_renew', v)} />
               <Label className="text-sm text-gray-600">自动续保 / 逾期垫缴</Label>
             </div>
+            <div className="flex items-center gap-2">
+              <Switch checked={form.auto_debit} onCheckedChange={v => set('auto_debit', v)} />
+              <Label className="text-sm text-gray-600">自动扣费（到点自动从银行卡/账户扣款）</Label>
+            </div>
+            <div>
+              <label className="text-xs text-gray-500 mb-1 block">缴费渠道</label>
+              <Input value={form.pay_channel} onChange={e => set('pay_channel', e.target.value)} placeholder="如：招商银行代扣 6214****0421 / 「太平洋蓝医保」公众号自助缴费" />
+            </div>
+            <div>
+              <label className="text-xs text-gray-500 mb-1 block">缴费入口链接</label>
+              <Input value={form.pay_url} onChange={e => set('pay_url', e.target.value)} placeholder="https://...（可选，点「去缴费」直接打开）" />
+            </div>
           </FormSection>
 
           <FormSection title="理赔与服务">
@@ -870,7 +929,7 @@ function InfoRow({ label, children }) {
   );
 }
 
-function InsuranceDetailDialog({ open, data, members = [], onClose, onEdit, onDelete }) {
+function InsuranceDetailDialog({ open, data, members = [], onClose, onEdit, onDelete, onOpenPolicy }) {
   if (!data) return null;
   const member = members.find(m => String(m.id) === String(data.profile_id));
   const days = daysUntil(data.expiry_date);
@@ -922,6 +981,32 @@ function InsuranceDetailDialog({ open, data, members = [], onClose, onEdit, onDe
 
           <div>
             <div className="text-[11px] font-semibold tracking-wide text-[#5a7a00] mb-1">缴费信息</div>
+            <InfoRow label="缴费方式">
+              {data.auto_debit === true ? (
+                <span className="inline-flex items-center gap-1 font-medium" style={{ color: '#0f766e' }}>
+                  <CheckCircle2 className="w-3.5 h-3.5" /> 自动扣费（到期自动扣款，无需手动操作）
+                </span>
+              ) : data.auto_debit === false ? (
+                <span className="inline-flex items-center gap-1 font-medium text-orange-600">
+                  <AlertCircle className="w-3.5 h-3.5" /> 需手动缴费（到期前自己主动交）
+                </span>
+              ) : (
+                <span className="text-gray-400">未标注</span>
+              )}
+            </InfoRow>
+            <InfoRow label="缴费渠道">
+              {(data.pay_channel || data.bank_name) ? (
+                <span className="flex items-center gap-2 flex-wrap">
+                  <span>{data.pay_channel || `${data.bank_name}代扣${data.bank_account ? ` ${data.bank_account}` : ''}`}</span>
+                  {data.pay_url && (
+                    <a href={data.pay_url} target="_blank" rel="noreferrer"
+                      className="inline-flex items-center gap-0.5 text-xs px-2 py-0.5 rounded-full text-white" style={{ backgroundColor: '#5a7a00' }}>
+                      去缴费
+                    </a>
+                  )}
+                </span>
+              ) : ''}
+            </InfoRow>
             <InfoRow label="缴费频率">{paymentFrequencyLabel(data.payment_frequency)}</InfoRow>
             <InfoRow label="缴费期间">{data.payment_term}</InfoRow>
             <InfoRow label="保费 / 期">{data.annual_premium != null ? formatMoney(data.annual_premium) : ''}</InfoRow>
@@ -949,11 +1034,20 @@ function InsuranceDetailDialog({ open, data, members = [], onClose, onEdit, onDe
               </InfoRow>
               <InfoRow label="理赔流程"><span className="whitespace-pre-wrap text-[13px] leading-relaxed">{data.claim_process}</span></InfoRow>
               <InfoRow label="电子保单">
-                {data.e_policy_url ? (
-                  <a href={data.e_policy_url} target="_blank" rel="noreferrer" className="text-[#5a7a00] underline break-all">打开电子保单</a>
-                ) : (data.e_policy_path || '')}
+                {(policyFileUrl(data.e_policy_path) || data.e_policy_url) ? (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button onClick={onOpenPolicy}
+                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full text-white" style={{ backgroundColor: '#5a7a00' }}>
+                      <FileText className="w-3.5 h-3.5" /> 查看保单 PDF
+                    </button>
+                    {data.e_policy_url && (
+                      <a href={data.e_policy_url} target="_blank" rel="noreferrer" className="text-xs text-[#5a7a00] underline">原链</a>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-xs text-gray-400">未归档</span>
+                )}
               </InfoRow>
-              {data.e_policy_url && <InfoRow label="存放路径"><span className="text-xs text-gray-500 break-all">{data.e_policy_path}</span></InfoRow>}
             </div>
           )}
 
@@ -1190,6 +1284,7 @@ export default function FinancePage() {
   const [insuranceLoading, setInsuranceLoading] = useState(false);
   const [insuranceDialog, setInsuranceDialog] = useState({ open: false, initial: null });
   const [insuranceDetail, setInsuranceDetail] = useState(null);
+  const [insurancePdf, setInsurancePdf] = useState(null);
   const [insuranceDeleteTarget, setInsuranceDeleteTarget] = useState(null);
 
   const loadMembers = useCallback(async () => {
@@ -1246,7 +1341,10 @@ export default function FinancePage() {
     body.claim_process = str(form.claim_process);
     body.e_policy_url = str(form.e_policy_url);
     body.e_policy_path = str(form.e_policy_path);
+    body.pay_channel = str(form.pay_channel);
+    body.pay_url = str(form.pay_url);
     body.auto_renew = form.auto_renew ? 1 : 0;
+    body.auto_debit = form.auto_debit ? 1 : 0;
     const path = isNew ? '/api/health_insurances' : `/api/health_insurances?filter=eq:id:${id}`;
     const method = isNew ? 'POST' : 'PATCH';
     const r = await api(path, { method, body: JSON.stringify(body) });
@@ -1568,93 +1666,136 @@ export default function FinancePage() {
                 <p className="text-xs text-gray-300 mt-1">点击右上角「添加保险」记录家庭保单</p>
               </div>
             ) : (
-              <div className="space-y-3">
-                {insurances.map(ins => {
-                  const days = daysUntil(ins.expiry_date);
-                  const nearExpiry = days !== null && days >= 0 && days <= 7;
-                  const expired = days !== null && days < 0;
-                  const member = members.find(m => String(m.id) === String(ins.profile_id));
-                  return (
-                    <div key={ins.id}
-                      onClick={() => setInsuranceDetail(ins)}
-                      className="bg-white rounded-lg border border-gray-100 p-4 cursor-pointer hover:shadow-md active:scale-[0.99] transition-all">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-medium text-gray-800 truncate">{ins.name}</span>
-                            <InsuranceTypeBadge type={ins.insurance_type} />
-                            <InsuranceStatusBadge status={ins.status} />
-                            {ins.auto_renew ? <Badge className="text-xs bg-[#bbea3b]/30 text-[#5a7a00]">自动续保</Badge> : null}
-                          </div>
-                          {(ins.company || ins.policy_no || (member?.patient_name || ins.insured_person)) && (
-                            <div className="text-xs text-gray-500 mt-1.5 flex items-center gap-2 flex-wrap">
-                              {ins.company && <span className="truncate">{ins.company}</span>}
-                              {ins.policy_no && <span className="text-gray-400">保单号：{ins.policy_no}</span>}
-                              {(member?.patient_name || ins.insured_person) && (
-                                <span className="text-gray-400 flex items-center gap-0.5">
-                                  <Users className="w-3 h-3" /> 被保人：{member?.patient_name || ins.insured_person}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                          {(ins.coverage_amount != null || ins.annual_premium != null || ins.payment_frequency) && (
-                            <div className="text-xs text-gray-500 mt-1 flex items-center gap-3 flex-wrap">
-                              {ins.coverage_amount != null && <span>保额：{formatMoney(ins.coverage_amount)}</span>}
-                              {ins.annual_premium != null && (
-                                <span>
-                                  保费：{formatMoney(ins.annual_premium)}
-                                  {ins.payment_frequency ? `（${paymentFrequencyLabel(ins.payment_frequency)}）` : ''}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                          {(ins.effective_date || ins.expiry_date) && (
-                            <div className="text-xs mt-1 flex items-center gap-2 flex-wrap">
-                              {ins.effective_date && <span className="text-gray-400">生效：{formatDate(ins.effective_date)}</span>}
-                              {ins.expiry_date && (
-                                <span className={nearExpiry || expired ? 'text-red-500 font-medium' : 'text-gray-400'}>
-                                  到期：{formatDate(ins.expiry_date)}
-                                  {nearExpiry ? `（${days}天后）` : expired ? '（已过期）' : ''}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                          {(ins.next_payment_date || ins.next_payment_amount) && (() => {
-                            const pd = daysUntil(ins.next_payment_date);
-                            const soon = pd !== null && pd >= 0 && pd <= 30;
-                            return (
-                              <div className={`text-xs mt-1 ${soon ? 'text-orange-600 font-medium' : 'text-gray-500'}`}>
-                                下期应缴 {ins.next_payment_amount != null ? formatMoney(ins.next_payment_amount) : '—'}
-                                {ins.next_payment_date ? ` · ${formatDate(ins.next_payment_date)}` : ''}
-                                {soon ? `（${pd}天后）` : ''}
+              <div className="space-y-5">
+                {(() => {
+                  const groups = [];
+                  const idx = new Map();
+                  insurances.forEach((ins) => {
+                    const member = members.find(m => String(m.id) === String(ins.profile_id));
+                    const name = member?.patient_name || ins.insured_person || '未指定被保人';
+                    const key = member ? `m-${member.id}` : `n-${name}`;
+                    if (!idx.has(key)) {
+                      const g = { key, name, items: [] };
+                      idx.set(key, g);
+                      groups.push(g);
+                    }
+                    idx.get(key).items.push(ins);
+                  });
+                  const yearlyOf = (ins) => {
+                    const p = Number(ins.annual_premium) || 0;
+                    switch (ins.payment_frequency) {
+                      case 'monthly': return p * 12;
+                      case 'quarterly': return p * 4;
+                      case 'half_year': return p * 2;
+                      default: return p;
+                    }
+                  };
+                  return groups.map(g => (
+                    <div key={g.key} className="space-y-2">
+                      <div className="flex items-center justify-between px-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Users className="w-4 h-4" style={{ color: '#5a7a00' }} />
+                          <span className="text-sm font-semibold text-gray-800">{g.name}</span>
+                          <span className="text-[11px] text-gray-400">{g.items.length} 份</span>
+                        </div>
+                        <span className="text-[11px] text-gray-400">
+                          年缴约 {formatMoney(Math.round(g.items.reduce((s, i) => s + yearlyOf(i), 0) * 100) / 100)}
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {g.items.map(ins => {
+                          const days = daysUntil(ins.expiry_date);
+                          const nearExpiry = days !== null && days >= 0 && days <= 7;
+                          const expired = days !== null && days < 0;
+                          const member = members.find(m => String(m.id) === String(ins.profile_id));
+                          return (
+                            <div key={ins.id}
+                              onClick={() => setInsuranceDetail(ins)}
+                              className="bg-white rounded-lg border border-gray-100 p-4 cursor-pointer hover:shadow-md active:scale-[0.99] transition-all">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <button
+                                      onClick={(e) => { e.stopPropagation(); setInsuranceDetail(ins); }}
+                                      className="font-medium text-[#5a7a00] underline decoration-dotted underline-offset-2 hover:decoration-solid truncate max-w-full text-left">
+                                      {ins.name}
+                                    </button>
+                                    <InsuranceTypeBadge type={ins.insurance_type} />
+                                    <InsuranceStatusBadge status={ins.status} />
+                                    {ins.auto_debit === true ? (
+                                      <Badge className="text-xs" style={{ backgroundColor: '#e6f7f1', color: '#0f766e' }}>自动扣费</Badge>
+                                    ) : ins.auto_debit === false ? (
+                                      <Badge variant="outline" className="text-xs" style={{ borderColor: '#fed7aa', color: '#c2410c' }}>需手动缴费</Badge>
+                                    ) : null}
+                                    {ins.auto_renew ? <Badge className="text-xs bg-[#bbea3b]/30 text-[#5a7a00]">自动续保</Badge> : null}
+                                  </div>
+                                  {(ins.company || ins.policy_no) && (
+                                    <div className="text-xs text-gray-500 mt-1.5 flex items-center gap-2 flex-wrap">
+                                      {ins.company && <span className="truncate">{ins.company}</span>}
+                                      {ins.policy_no && <span className="text-gray-400">保单号：{ins.policy_no}</span>}
+                                    </div>
+                                  )}
+                                  {(ins.coverage_amount != null || ins.annual_premium != null) && (
+                                    <div className="text-xs text-gray-500 mt-1 flex items-center gap-3 flex-wrap">
+                                      {ins.coverage_amount != null && <span>保额：{formatMoney(ins.coverage_amount)}</span>}
+                                      {ins.annual_premium != null && (
+                                        <span>
+                                          保费：{formatMoney(ins.annual_premium)}
+                                          {ins.payment_frequency ? `（${paymentFrequencyLabel(ins.payment_frequency)}）` : ''}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                  {(ins.effective_date || ins.expiry_date) && (
+                                    <div className="text-xs mt-1 flex items-center gap-2 flex-wrap">
+                                      {ins.effective_date && <span className="text-gray-400">生效：{formatDate(ins.effective_date)}</span>}
+                                      {ins.expiry_date && (
+                                        <span className={nearExpiry || expired ? 'text-red-500 font-medium' : 'text-gray-400'}>
+                                          到期：{formatDate(ins.expiry_date)}
+                                          {nearExpiry ? `（${days}天后）` : expired ? '（已过期）' : ''}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                  {(ins.next_payment_date || ins.next_payment_amount) && (() => {
+                                    const pd = daysUntil(ins.next_payment_date);
+                                    const soon = pd !== null && pd >= 0 && pd <= 30;
+                                    return (
+                                      <div className={`text-xs mt-1 ${soon ? 'text-orange-600 font-medium' : 'text-gray-500'}`}>
+                                        下期应缴 {ins.next_payment_amount != null ? formatMoney(ins.next_payment_amount) : '—'}
+                                        {ins.next_payment_date ? ` · ${formatDate(ins.next_payment_date)}` : ''}
+                                        {ins.auto_debit ? '（自动扣款）' : ''}
+                                        {soon ? `（${pd}天后）` : ''}
+                                      </div>
+                                    );
+                                  })()}
+                                  {ins.pay_channel && (
+                                    <div className="text-xs text-gray-400 mt-1 flex items-center gap-1 min-w-0">
+                                      <Wallet className="w-3 h-3 flex-shrink-0" />
+                                      <span className="truncate">缴费：{ins.pay_channel}</span>
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex gap-1 flex-shrink-0">
+                                  <button onClick={(e) => { e.stopPropagation(); setInsuranceDialog({ open: true, initial: ins }); }}
+                                    title="编辑"
+                                    className="p-1.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600">
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button onClick={(e) => { e.stopPropagation(); setInsuranceDeleteTarget(ins); }}
+                                    title="删除"
+                                    className="p-1.5 rounded hover:bg-red-50 text-gray-400 hover:text-red-500">
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
-                            );
-                          })()}
-                          {(ins.beneficiary || ins.beneficiary_ratio) && (
-                            <div className="text-xs text-gray-400 mt-1">
-                              {ins.beneficiary && <span>受益人：{ins.beneficiary}</span>}
-                              {ins.beneficiary && ins.beneficiary_ratio && ' · '}
-                              {ins.beneficiary_ratio && <span>比例：{ins.beneficiary_ratio}</span>}
                             </div>
-                          )}
-                          {ins.coverage_terms && <div className="text-xs text-gray-400 mt-1 line-clamp-1">{ins.coverage_terms}</div>}
-                        </div>
-                        <div className="flex gap-1 flex-shrink-0">
-                          <button onClick={(e) => { e.stopPropagation(); setInsuranceDialog({ open: true, initial: ins }); }}
-                            title="编辑"
-                            className="p-1.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600">
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button onClick={(e) => { e.stopPropagation(); setInsuranceDeleteTarget(ins); }}
-                            title="删除"
-                            className="p-1.5 rounded hover:bg-red-50 text-gray-400 hover:text-red-500">
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                          );
+                        })}
                       </div>
                     </div>
-                  );
-                })}
+                  ));
+                })()}
               </div>
             )}
           </div>
@@ -1841,6 +1982,21 @@ export default function FinancePage() {
               setInsuranceDetail(null);
               setInsuranceDeleteTarget(cur);
             }}
+            onOpenPolicy={() => {
+              const cur = insuranceDetail;
+              setInsurancePdf({
+                title: cur?.name,
+                src: policyFileUrl(cur?.e_policy_path) || cur?.e_policy_url || '',
+                externalUrl: cur?.e_policy_url || '',
+              });
+            }}
+          />
+          <InsurancePdfDialog
+            open={!!insurancePdf}
+            title={insurancePdf?.title}
+            src={insurancePdf?.src}
+            externalUrl={insurancePdf?.externalUrl}
+            onClose={() => setInsurancePdf(null)}
           />
           <InsuranceFormDialog
             open={insuranceDialog.open}
