@@ -105,9 +105,16 @@ export const TABLE_COLUMNS = {
   ],
   health_insurances: [
     'id', 'user_id', 'profile_id', 'name', 'insurance_type', 'company', 'policy_no',
-    'insured_person', 'coverage_amount', 'annual_premium', 'effective_date', 'expiry_date',
-    'payment_frequency', 'auto_renew', 'beneficiary', 'beneficiary_ratio',
-    'coverage_terms', 'status', 'notes', 'created_at', 'updated_at'
+    'application_no', 'policyholder', 'insured_person',
+    'coverage_amount', 'insurance_period', 'coverage_terms', 'riders',
+    'annual_premium', 'payment_frequency', 'payment_term',
+    'next_payment_amount', 'next_payment_date', 'bank_name', 'bank_account',
+    'effective_date', 'expiry_date',
+    'auto_renew', 'beneficiary', 'beneficiary_ratio',
+    'social_security', 'contract_status',
+    'broker_name', 'broker_phone', 'claim_hotline', 'claim_process',
+    'e_policy_url', 'e_policy_path',
+    'status', 'notes', 'created_at', 'updated_at'
   ],
 };
 
@@ -151,7 +158,7 @@ export const DATETIME_COLUMNS = {
   vault_items: ['deleted_at', 'created_at', 'updated_at'],
   loans: ['start_date', 'created_at', 'updated_at'],
   loan_payments: ['due_date', 'paid_date', 'created_at', 'updated_at'],
-  health_insurances: ['effective_date', 'expiry_date', 'created_at', 'updated_at'],
+  health_insurances: ['effective_date', 'expiry_date', 'next_payment_date', 'created_at', 'updated_at'],
 };
 
 // â”€â”€ BOOLEAN åˆ? â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

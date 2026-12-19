@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Wallet, Plus, ChevronLeft, Trash2, CheckCircle2, Clock, AlertCircle, TrendingDown, Calendar, Shield, Users } from 'lucide-react';
+import { Wallet, Plus, ChevronLeft, Trash2, CheckCircle2, Clock, AlertCircle, TrendingDown, Calendar, Shield, Users, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -517,6 +517,10 @@ const INSURANCE_STATUS = {
   cancelled: '已退保',
 };
 
+const SOCIAL_SECURITY_OPTIONS = ['有社保', '无社保', '不适用'];
+
+const CONTRACT_STATUS_OPTIONS = ['正式保单', '投保中', '临时保单', '已失效', '已退保', '理赔终止'];
+
 function paymentFrequencyLabel(v) {
   return PAYMENT_FREQUENCY_OPTIONS.find(o => o.value === v)?.label || v || '';
 }
@@ -545,14 +549,30 @@ function InsuranceStatusBadge({ status }) {
   return <span className="text-xs font-medium" style={{ color: colorMap[status] || '#6b7280' }}>{text}</span>;
 }
 
+// ── 保险表单分区标题 ────────────────────────────────────────
+function FormSection({ title, children }) {
+  return (
+    <div className="space-y-3">
+      <div className="text-[11px] font-semibold tracking-wide text-[#5a7a00] pt-1">{title}</div>
+      {children}
+    </div>
+  );
+}
+
 // ── 保险表单 ────────────────────────────────────────────────
 function InsuranceFormDialog({ open, onClose, onSubmit, initial, members = [] }) {
   const EMPTY = {
-    name: '', insurance_type: 'medical', company: '', policy_no: '',
-    insured_person: '', profile_id: '', coverage_amount: '', annual_premium: '',
-    effective_date: '', expiry_date: '', payment_frequency: 'yearly',
-    auto_renew: false, beneficiary: '', beneficiary_ratio: '',
-    coverage_terms: '', status: 'active', notes: '',
+    name: '', insurance_type: 'medical', company: '', policy_no: '', application_no: '',
+    insured_person: '', profile_id: '', policyholder: '',
+    coverage_amount: '', coverage_terms: '', insurance_period: '', riders: '',
+    social_security: '', contract_status: '正式保单',
+    effective_date: '', expiry_date: '', payment_frequency: 'yearly', payment_term: '',
+    annual_premium: '', next_payment_amount: '', next_payment_date: '',
+    bank_name: '', bank_account: '', auto_renew: false,
+    beneficiary: '', beneficiary_ratio: '',
+    broker_name: '', broker_phone: '', claim_hotline: '', claim_process: '',
+    e_policy_url: '', e_policy_path: '',
+    status: 'active', notes: '',
   };
   const [form, setForm] = useState(EMPTY);
 
@@ -565,17 +585,34 @@ function InsuranceFormDialog({ open, onClose, onSubmit, initial, members = [] })
           insurance_type: n.insurance_type || 'medical',
           company: n.company || '',
           policy_no: n.policy_no || '',
+          application_no: n.application_no || '',
           insured_person: n.insured_person || '',
           profile_id: n.profile_id != null ? String(n.profile_id) : '',
+          policyholder: n.policyholder || '',
           coverage_amount: n.coverage_amount != null ? String(n.coverage_amount) : '',
-          annual_premium: n.annual_premium != null ? String(n.annual_premium) : '',
+          coverage_terms: n.coverage_terms || '',
+          insurance_period: n.insurance_period || '',
+          riders: n.riders || '',
+          social_security: n.social_security || '',
+          contract_status: n.contract_status || '',
           effective_date: dateLocal(n.effective_date),
           expiry_date: dateLocal(n.expiry_date),
           payment_frequency: n.payment_frequency || 'yearly',
+          payment_term: n.payment_term || '',
+          annual_premium: n.annual_premium != null ? String(n.annual_premium) : '',
+          next_payment_amount: n.next_payment_amount != null ? String(n.next_payment_amount) : '',
+          next_payment_date: dateLocal(n.next_payment_date),
+          bank_name: n.bank_name || '',
+          bank_account: n.bank_account || '',
           auto_renew: !!n.auto_renew,
           beneficiary: n.beneficiary || '',
           beneficiary_ratio: n.beneficiary_ratio != null ? String(n.beneficiary_ratio) : '',
-          coverage_terms: n.coverage_terms || '',
+          broker_name: n.broker_name || '',
+          broker_phone: n.broker_phone || '',
+          claim_hotline: n.claim_hotline || '',
+          claim_process: n.claim_process || '',
+          e_policy_url: n.e_policy_url || '',
+          e_policy_path: n.e_policy_path || '',
           status: n.status || 'active',
           notes: n.notes || '',
         });
@@ -607,108 +644,336 @@ function InsuranceFormDialog({ open, onClose, onSubmit, initial, members = [] })
         <DialogHeader>
           <DialogTitle className="text-base">{initial ? '编辑保险' : '添加保险'}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-3 py-2">
-          <div>
-            <label className="text-xs text-gray-500 mb-1 block">保险名称 *</label>
-            <Input value={form.name} onChange={e => set('name', e.target.value)} placeholder="如：平安福重疾险" />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-4 py-2">
+          <FormSection title="基本信息">
             <div>
-              <label className="text-xs text-gray-500 mb-1 block">类型</label>
-              <Select value={form.insurance_type} onValueChange={v => set('insurance_type', v)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {INSURANCE_TYPE_OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <label className="text-xs text-gray-500 mb-1 block">保险名称 *</label>
+              <Input value={form.name} onChange={e => set('name', e.target.value)} placeholder="如：太保健康蓝医保长期医疗险（20年期费率可调）" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">类型</label>
+                <Select value={form.insurance_type} onValueChange={v => set('insurance_type', v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {INSURANCE_TYPE_OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">保险公司</label>
+                <Input value={form.company} onChange={e => set('company', e.target.value)} placeholder="如：太平洋健康" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">保单号</label>
+                <Input value={form.policy_no} onChange={e => set('policy_no', e.target.value)} />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">投保单号</label>
+                <Input value={form.application_no} onChange={e => set('application_no', e.target.value)} placeholder="选填" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">保单状态</label>
+                <Select value={form.contract_status || 'none'} onValueChange={v => set('contract_status', v === 'none' ? '' : v)}>
+                  <SelectTrigger><SelectValue placeholder="选填" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">未填</SelectItem>
+                    {CONTRACT_STATUS_OPTIONS.map(o => <SelectItem key={o} value={o}>{o}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">险种状态</label>
+                <Select value={form.status} onValueChange={v => set('status', v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(INSURANCE_STATUS).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </FormSection>
+
+          <FormSection title="投保关系">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">投保人</label>
+                <Input value={form.policyholder} onChange={e => set('policyholder', e.target.value)} placeholder="如：王君龙" />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">被保人</label>
+                <Select value={form.profile_id || 'none'} onValueChange={v => onPickMember(v === 'none' ? '' : v)}>
+                  <SelectTrigger><SelectValue placeholder="选家庭成员" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">不在档案里（手填）</SelectItem>
+                    {members.map(m => <SelectItem key={m.id} value={String(m.id)}>{m.patient_name || '未命名'}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <Input value={form.insured_person} onChange={e => set('insured_person', e.target.value)} placeholder="被保人姓名" />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">身故受益人</label>
+                <Input value={form.beneficiary} onChange={e => set('beneficiary', e.target.value)} placeholder="如：法定" />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">受益比例</label>
+                <Input value={form.beneficiary_ratio} onChange={e => set('beneficiary_ratio', e.target.value)} placeholder="如：100%" />
+              </div>
+            </div>
+          </FormSection>
+
+          <FormSection title="保障内容">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">保额（元）</label>
+                <Input type="number" step="0.01" value={form.coverage_amount} onChange={e => set('coverage_amount', e.target.value)} placeholder="0.00" />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">保险期间</label>
+                <Input value={form.insurance_period} onChange={e => set('insurance_period', e.target.value)} placeholder="如：1年 / 30年 / 终身" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">有无社保</label>
+                <Select value={form.social_security || 'none'} onValueChange={v => set('social_security', v === 'none' ? '' : v)}>
+                  <SelectTrigger><SelectValue placeholder="选填" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">未填</SelectItem>
+                    {SOCIAL_SECURITY_OPTIONS.map(o => <SelectItem key={o} value={o}>{o}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">缴费期间</label>
+                <Input value={form.payment_term} onChange={e => set('payment_term', e.target.value)} placeholder="如：20年 / 1年" />
+              </div>
             </div>
             <div>
-              <label className="text-xs text-gray-500 mb-1 block">保险公司</label>
-              <Input value={form.company} onChange={e => set('company', e.target.value)} placeholder="如：中国平安" />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-gray-500 mb-1 block">保单号</label>
-              <Input value={form.policy_no} onChange={e => set('policy_no', e.target.value)} />
+              <label className="text-xs text-gray-500 mb-1 block">附加险</label>
+              <Textarea value={form.riders} onChange={e => set('riders', e.target.value)} rows={2} placeholder="如：重度疾病多次给付（附加）、住院津贴（不附加）" />
             </div>
             <div>
-              <label className="text-xs text-gray-500 mb-1 block">被保人</label>
-              <Select value={form.profile_id} onValueChange={onPickMember}>
-                <SelectTrigger><SelectValue placeholder="选家庭成员 / 手填下方" /></SelectTrigger>
-                <SelectContent>
-                  {members.map(m => <SelectItem key={m.id} value={String(m.id)}>{m.patient_name || '未命名'}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <label className="text-xs text-gray-500 mb-1 block">保障条款</label>
+              <Textarea value={form.coverage_terms} onChange={e => set('coverage_terms', e.target.value)} rows={2} placeholder="保障范围、免赔额、免责等" />
             </div>
-          </div>
-          <Input value={form.insured_person} onChange={e => set('insured_person', e.target.value)} placeholder="被保人姓名（可选，选家庭成员后自动填充）" className="mt-1" />
-          <div className="grid grid-cols-2 gap-3">
+          </FormSection>
+
+          <FormSection title="时间与缴费">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">生效日</label>
+                <Input type="date" value={form.effective_date} onChange={e => set('effective_date', e.target.value)} />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">保障结束日</label>
+                <Input type="date" value={form.expiry_date} onChange={e => set('expiry_date', e.target.value)} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">缴费频率</label>
+                <Select value={form.payment_frequency} onValueChange={v => set('payment_frequency', v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {PAYMENT_FREQUENCY_OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">保费 / 期（元）</label>
+                <Input type="number" step="0.01" value={form.annual_premium} onChange={e => set('annual_premium', e.target.value)} placeholder="0.00" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">下期应缴保费（元）</label>
+                <Input type="number" step="0.01" value={form.next_payment_amount} onChange={e => set('next_payment_amount', e.target.value)} placeholder="0.00" />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">下期应缴日期</label>
+                <Input type="date" value={form.next_payment_date} onChange={e => set('next_payment_date', e.target.value)} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">续期银行</label>
+                <Input value={form.bank_name} onChange={e => set('bank_name', e.target.value)} placeholder="如：招商银行" />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">续期账号</label>
+                <Input value={form.bank_account} onChange={e => set('bank_account', e.target.value)} placeholder="如：6214****0421" />
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Switch checked={form.auto_renew} onCheckedChange={v => set('auto_renew', v)} />
+              <Label className="text-sm text-gray-600">自动续保 / 逾期垫缴</Label>
+            </div>
+          </FormSection>
+
+          <FormSection title="理赔与服务">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">报案电话</label>
+                <Input value={form.claim_hotline} onChange={e => set('claim_hotline', e.target.value)} placeholder="如：95500" />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 mb-1 block">服务经纪人</label>
+                <Input value={form.broker_name} onChange={e => set('broker_name', e.target.value)} placeholder="如：王春丹" />
+              </div>
+            </div>
             <div>
-              <label className="text-xs text-gray-500 mb-1 block">保额（元）</label>
-              <Input type="number" step="0.01" value={form.coverage_amount} onChange={e => set('coverage_amount', e.target.value)} placeholder="0.00" />
+              <label className="text-xs text-gray-500 mb-1 block">经纪人电话</label>
+              <Input value={form.broker_phone} onChange={e => set('broker_phone', e.target.value)} placeholder="如：13810807992" />
             </div>
             <div>
-              <label className="text-xs text-gray-500 mb-1 block">年保费（元）</label>
-              <Input type="number" step="0.01" value={form.annual_premium} onChange={e => set('annual_premium', e.target.value)} placeholder="0.00" />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-gray-500 mb-1 block">生效日</label>
-              <Input type="date" value={form.effective_date} onChange={e => set('effective_date', e.target.value)} />
+              <label className="text-xs text-gray-500 mb-1 block">理赔流程 / 报案方式</label>
+              <Textarea value={form.claim_process} onChange={e => set('claim_process', e.target.value)} rows={4} placeholder="出险报案→理赔申请→资料受理→案件审核→理赔结案；报案渠道、快递地址等" />
             </div>
             <div>
-              <label className="text-xs text-gray-500 mb-1 block">到期日</label>
-              <Input type="date" value={form.expiry_date} onChange={e => set('expiry_date', e.target.value)} />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-gray-500 mb-1 block">缴费频率</label>
-              <Select value={form.payment_frequency} onValueChange={v => set('payment_frequency', v)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {PAYMENT_FREQUENCY_OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <label className="text-xs text-gray-500 mb-1 block">电子保单链接</label>
+              <Input value={form.e_policy_url} onChange={e => set('e_policy_url', e.target.value)} placeholder="https://..." />
             </div>
             <div>
-              <label className="text-xs text-gray-500 mb-1 block">状态</label>
-              <Select value={form.status} onValueChange={v => set('status', v)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {Object.entries(INSURANCE_STATUS).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <label className="text-xs text-gray-500 mb-1 block">电子保单存放路径</label>
+              <Input value={form.e_policy_path} onChange={e => set('e_policy_path', e.target.value)} placeholder="如：data/policies/xxx.pdf" />
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Switch checked={form.auto_renew} onCheckedChange={v => set('auto_renew', v)} />
-            <Label className="text-sm text-gray-600">自动续保</Label>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-gray-500 mb-1 block">身故受益人</label>
-              <Input value={form.beneficiary} onChange={e => set('beneficiary', e.target.value)} placeholder="如：张三" />
-            </div>
-            <div>
-              <label className="text-xs text-gray-500 mb-1 block">受益比例</label>
-              <Input value={form.beneficiary_ratio} onChange={e => set('beneficiary_ratio', e.target.value)} placeholder="如：100%" />
-            </div>
-          </div>
-          <div>
-            <label className="text-xs text-gray-500 mb-1 block">保障条款</label>
-            <Textarea value={form.coverage_terms} onChange={e => set('coverage_terms', e.target.value)} rows={2} placeholder="保障范围、免责等" />
-          </div>
-          <div>
-            <label className="text-xs text-gray-500 mb-1 block">备注</label>
-            <Textarea value={form.notes} onChange={e => set('notes', e.target.value)} rows={1} />
-          </div>
+          </FormSection>
+
+          <FormSection title="备注">
+            <Textarea value={form.notes} onChange={e => set('notes', e.target.value)} rows={3} placeholder="交费历史、特殊约定等" />
+          </FormSection>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>取消</Button>
           <Button onClick={handleSubmit} style={{ backgroundColor: '#5a7a00' }} className="text-white hover:opacity-90">保存</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── 保险详情（默认只读，点编辑才可改） ──────────────────────
+function InfoRow({ label, children }) {
+  if (children === null || children === undefined || children === '' || children === '—') return null;
+  return (
+    <div className="flex gap-3 py-1.5 border-b border-gray-50 last:border-0">
+      <div className="text-xs text-gray-400 w-24 flex-shrink-0 pt-0.5">{label}</div>
+      <div className="text-sm text-gray-700 flex-1 min-w-0 break-words">{children}</div>
+    </div>
+  );
+}
+
+function InsuranceDetailDialog({ open, data, members = [], onClose, onEdit, onDelete }) {
+  if (!data) return null;
+  const member = members.find(m => String(m.id) === String(data.profile_id));
+  const days = daysUntil(data.expiry_date);
+  const nearExpiry = days !== null && days >= 0 && days <= 30;
+  const expired = days !== null && days < 0;
+  const payDays = daysUntil(data.next_payment_date);
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="w-full max-w-lg mx-auto rounded-none sm:rounded-xl max-h-[100dvh] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
+        <DialogHeader>
+          <DialogTitle className="text-base leading-snug pr-6">{data.name}</DialogTitle>
+        </DialogHeader>
+
+        <div className="flex items-center gap-2 flex-wrap pb-2">
+          <InsuranceTypeBadge type={data.insurance_type} />
+          <InsuranceStatusBadge status={data.status} />
+          {data.contract_status && <Badge variant="outline" className="text-xs">{data.contract_status}</Badge>}
+          {data.auto_renew ? <Badge className="text-xs bg-[#bbea3b]/30 text-[#5a7a00]">自动续保</Badge> : null}
+        </div>
+
+        <div className="space-y-3 py-1">
+          <div>
+            <div className="text-[11px] font-semibold tracking-wide text-[#5a7a00] mb-1">基本信息</div>
+            <InfoRow label="保险公司">{data.company}</InfoRow>
+            <InfoRow label="保单号"><span className="font-mono text-xs">{data.policy_no}</span></InfoRow>
+            <InfoRow label="投保单号"><span className="font-mono text-xs">{data.application_no}</span></InfoRow>
+            <InfoRow label="投保人">{data.policyholder}</InfoRow>
+            <InfoRow label="被保人">{member?.patient_name || data.insured_person}</InfoRow>
+            <InfoRow label="受益人">{data.beneficiary}{data.beneficiary_ratio ? `（${data.beneficiary_ratio}）` : ''}</InfoRow>
+            <InfoRow label="有无社保">{data.social_security}</InfoRow>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-semibold tracking-wide text-[#5a7a00] mb-1">保障内容</div>
+            <InfoRow label="保额">{data.coverage_amount != null ? formatMoney(data.coverage_amount) : ''}</InfoRow>
+            <InfoRow label="保险期间">{data.insurance_period}</InfoRow>
+            <InfoRow label="生效日">{data.effective_date ? formatDate(data.effective_date) : ''}</InfoRow>
+            <InfoRow label="保障结束日">
+              {data.expiry_date ? (
+                <span className={nearExpiry || expired ? 'text-red-500 font-medium' : ''}>
+                  {formatDate(data.expiry_date)}
+                  {nearExpiry ? `（${days}天后到期）` : expired ? '（已过期）' : ''}
+                </span>
+              ) : ''}
+            </InfoRow>
+            <InfoRow label="附加险"><span className="whitespace-pre-wrap">{data.riders}</span></InfoRow>
+            <InfoRow label="保障条款"><span className="whitespace-pre-wrap">{data.coverage_terms}</span></InfoRow>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-semibold tracking-wide text-[#5a7a00] mb-1">缴费信息</div>
+            <InfoRow label="缴费频率">{paymentFrequencyLabel(data.payment_frequency)}</InfoRow>
+            <InfoRow label="缴费期间">{data.payment_term}</InfoRow>
+            <InfoRow label="保费 / 期">{data.annual_premium != null ? formatMoney(data.annual_premium) : ''}</InfoRow>
+            <InfoRow label="下期应缴">
+              {data.next_payment_date || data.next_payment_amount ? (
+                <span className={payDays !== null && payDays >= 0 && payDays <= 30 ? 'text-red-500 font-medium' : ''}>
+                  {data.next_payment_amount != null ? formatMoney(data.next_payment_amount) : '—'}
+                  {data.next_payment_date ? ` · ${formatDate(data.next_payment_date)}` : ''}
+                  {payDays !== null && payDays >= 0 && payDays <= 30 ? `（${payDays}天后）` : ''}
+                </span>
+              ) : ''}
+            </InfoRow>
+            <InfoRow label="续期银行">{data.bank_name}{data.bank_account ? ` · ${data.bank_account}` : ''}</InfoRow>
+          </div>
+
+          {(data.claim_hotline || data.claim_process || data.broker_name || data.e_policy_url || data.e_policy_path) && (
+            <div>
+              <div className="text-[11px] font-semibold tracking-wide text-[#5a7a00] mb-1">理赔与服务</div>
+              <InfoRow label="报案电话">
+                {data.claim_hotline ? <a href={`tel:${data.claim_hotline}`} className="text-[#5a7a00] underline">{data.claim_hotline}</a> : ''}
+              </InfoRow>
+              <InfoRow label="经纪人">
+                {data.broker_name}
+                {data.broker_phone ? <> · <a href={`tel:${data.broker_phone}`} className="text-[#5a7a00] underline">{data.broker_phone}</a></> : ''}
+              </InfoRow>
+              <InfoRow label="理赔流程"><span className="whitespace-pre-wrap text-[13px] leading-relaxed">{data.claim_process}</span></InfoRow>
+              <InfoRow label="电子保单">
+                {data.e_policy_url ? (
+                  <a href={data.e_policy_url} target="_blank" rel="noreferrer" className="text-[#5a7a00] underline break-all">打开电子保单</a>
+                ) : (data.e_policy_path || '')}
+              </InfoRow>
+              {data.e_policy_url && <InfoRow label="存放路径"><span className="text-xs text-gray-500 break-all">{data.e_policy_path}</span></InfoRow>}
+            </div>
+          )}
+
+          {data.notes && (
+            <div>
+              <div className="text-[11px] font-semibold tracking-wide text-[#5a7a00] mb-1">备注</div>
+              <p className="text-[13px] text-gray-600 whitespace-pre-wrap leading-relaxed">{data.notes}</p>
+            </div>
+          )}
+        </div>
+
+        <DialogFooter className="gap-2 sm:gap-2">
+          <Button variant="outline" className="text-red-500 border-red-200 hover:bg-red-50" onClick={onDelete}>
+            <Trash2 className="w-3.5 h-3.5" /> 删除
+          </Button>
+          <div className="flex-1" />
+          <Button variant="outline" onClick={onClose}>关闭</Button>
+          <Button onClick={onEdit} style={{ backgroundColor: '#5a7a00' }} className="text-white hover:opacity-90">
+            <Pencil className="w-3.5 h-3.5" /> 编辑
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -924,6 +1189,7 @@ export default function FinancePage() {
   const [insurances, setInsurances] = useState([]);
   const [insuranceLoading, setInsuranceLoading] = useState(false);
   const [insuranceDialog, setInsuranceDialog] = useState({ open: false, initial: null });
+  const [insuranceDetail, setInsuranceDetail] = useState(null);
   const [insuranceDeleteTarget, setInsuranceDeleteTarget] = useState(null);
 
   const loadMembers = useCallback(async () => {
@@ -954,16 +1220,40 @@ export default function FinancePage() {
     const id = insuranceDialog.initial?.id;
     const body = { ...form };
     delete body.id;
-    body.coverage_amount = form.coverage_amount ? parseFloat(form.coverage_amount) : null;
-    body.annual_premium = form.annual_premium ? parseFloat(form.annual_premium) : null;
+    const num = (v) => (v === '' || v === null || v === undefined ? null : parseFloat(v));
+    const str = (v) => (v === '' || v === null || v === undefined ? null : v);
+    const dt = (v) => (v === '' || v === null || v === undefined ? null : v);
+    body.coverage_amount = num(form.coverage_amount);
+    body.annual_premium = num(form.annual_premium);
+    body.next_payment_amount = num(form.next_payment_amount);
+    body.beneficiary_ratio = str(form.beneficiary_ratio);
+    body.profile_id = form.profile_id ? form.profile_id : null;
+    body.effective_date = dt(form.effective_date);
+    body.expiry_date = dt(form.expiry_date);
+    body.next_payment_date = dt(form.next_payment_date);
+    body.insurance_period = str(form.insurance_period);
+    body.payment_term = str(form.payment_term);
+    body.social_security = str(form.social_security);
+    body.contract_status = str(form.contract_status);
+    body.riders = str(form.riders);
+    body.policyholder = str(form.policyholder);
+    body.application_no = str(form.application_no);
+    body.bank_name = str(form.bank_name);
+    body.bank_account = str(form.bank_account);
+    body.broker_name = str(form.broker_name);
+    body.broker_phone = str(form.broker_phone);
+    body.claim_hotline = str(form.claim_hotline);
+    body.claim_process = str(form.claim_process);
+    body.e_policy_url = str(form.e_policy_url);
+    body.e_policy_path = str(form.e_policy_path);
     body.auto_renew = form.auto_renew ? 1 : 0;
-    if (!body.profile_id) body.profile_id = null;
     const path = isNew ? '/api/health_insurances' : `/api/health_insurances?filter=eq:id:${id}`;
     const method = isNew ? 'POST' : 'PATCH';
     const r = await api(path, { method, body: JSON.stringify(body) });
     if (r.error) { toast.error(r.error.message); return; }
     toast.success(isNew ? '保险已添加' : '已保存');
     setInsuranceDialog({ open: false, initial: null });
+    setInsuranceDetail(null);
     loadInsurances();
   };
 
@@ -973,6 +1263,7 @@ export default function FinancePage() {
     if (r.error) { toast.error(r.error.message); return; }
     toast.success('已删除');
     setInsuranceDeleteTarget(null);
+    setInsuranceDetail(null);
     loadInsurances();
   };
 
@@ -1284,7 +1575,9 @@ export default function FinancePage() {
                   const expired = days !== null && days < 0;
                   const member = members.find(m => String(m.id) === String(ins.profile_id));
                   return (
-                    <div key={ins.id} className="bg-white rounded-lg border border-gray-100 p-4">
+                    <div key={ins.id}
+                      onClick={() => setInsuranceDetail(ins)}
+                      className="bg-white rounded-lg border border-gray-100 p-4 cursor-pointer hover:shadow-md active:scale-[0.99] transition-all">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -1322,6 +1615,17 @@ export default function FinancePage() {
                               )}
                             </div>
                           )}
+                          {(ins.next_payment_date || ins.next_payment_amount) && (() => {
+                            const pd = daysUntil(ins.next_payment_date);
+                            const soon = pd !== null && pd >= 0 && pd <= 30;
+                            return (
+                              <div className={`text-xs mt-1 ${soon ? 'text-orange-600 font-medium' : 'text-gray-500'}`}>
+                                下期应缴 {ins.next_payment_amount != null ? formatMoney(ins.next_payment_amount) : '—'}
+                                {ins.next_payment_date ? ` · ${formatDate(ins.next_payment_date)}` : ''}
+                                {soon ? `（${pd}天后）` : ''}
+                              </div>
+                            );
+                          })()}
                           {(ins.beneficiary || ins.beneficiary_ratio) && (
                             <div className="text-xs text-gray-400 mt-1">
                               {ins.beneficiary && <span>受益人：{ins.beneficiary}</span>}
@@ -1332,11 +1636,13 @@ export default function FinancePage() {
                           {ins.coverage_terms && <div className="text-xs text-gray-400 mt-1 line-clamp-1">{ins.coverage_terms}</div>}
                         </div>
                         <div className="flex gap-1 flex-shrink-0">
-                          <button onClick={() => setInsuranceDialog({ open: true, initial: ins })}
+                          <button onClick={(e) => { e.stopPropagation(); setInsuranceDialog({ open: true, initial: ins }); }}
+                            title="编辑"
                             className="p-1.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600">
-                            <Wallet className="w-3.5 h-3.5" />
+                            <Pencil className="w-3.5 h-3.5" />
                           </button>
-                          <button onClick={() => setInsuranceDeleteTarget(ins)}
+                          <button onClick={(e) => { e.stopPropagation(); setInsuranceDeleteTarget(ins); }}
+                            title="删除"
                             className="p-1.5 rounded hover:bg-red-50 text-gray-400 hover:text-red-500">
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1516,6 +1822,22 @@ export default function FinancePage() {
       {/* 保险弹窗 */}
       {activeSection === 'insurance' && (
         <>
+          <InsuranceDetailDialog
+            open={!!insuranceDetail}
+            data={insuranceDetail}
+            members={members}
+            onClose={() => setInsuranceDetail(null)}
+            onEdit={() => {
+              const cur = insuranceDetail;
+              setInsuranceDetail(null);
+              setInsuranceDialog({ open: true, initial: cur });
+            }}
+            onDelete={() => {
+              const cur = insuranceDetail;
+              setInsuranceDetail(null);
+              setInsuranceDeleteTarget(cur);
+            }}
+          />
           <InsuranceFormDialog
             open={insuranceDialog.open}
             onClose={() => setInsuranceDialog({ open: false, initial: null })}

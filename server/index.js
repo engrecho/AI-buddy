@@ -1203,7 +1203,7 @@ function isoToMysqlDatetime(value) {
 const DATE_ONLY_COLUMNS = new Set([
   'birth_date', 'due_date', 'plan_date', 'visit_date', 'next_visit_date',
   'next_visit_date_end', 'start_date', 'end_date', 'effective_date',
-  'expiry_date', 'paid_date',
+  'expiry_date', 'paid_date', 'next_payment_date',
 ]);
 
 function mysqlDatetimeToIso(value, column = '') {
