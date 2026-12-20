@@ -1714,12 +1714,12 @@ export default function FinancePage() {
                               className="bg-white rounded-lg border border-gray-100 p-4 cursor-pointer hover:shadow-md active:scale-[0.99] transition-all">
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <button
-                                      onClick={(e) => { e.stopPropagation(); setInsuranceDetail(ins); }}
-                                      className="font-medium text-[#5a7a00] underline decoration-dotted underline-offset-2 hover:decoration-solid truncate max-w-full text-left">
-                                      {ins.name}
-                                    </button>
+                                  <button
+                                    onClick={(e) => { e.stopPropagation(); setInsuranceDetail(ins); }}
+                                    className="block w-full font-medium text-[#5a7a00] underline decoration-dotted underline-offset-2 hover:decoration-solid text-left whitespace-normal break-words leading-snug">
+                                    {ins.name}
+                                  </button>
+                                  <div className="flex items-center gap-2 flex-wrap mt-1.5">
                                     <InsuranceTypeBadge type={ins.insurance_type} />
                                     <InsuranceStatusBadge status={ins.status} />
                                     {ins.auto_debit === true ? (
