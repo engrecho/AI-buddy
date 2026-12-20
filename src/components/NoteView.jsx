@@ -118,7 +118,7 @@ function TaskDetailDrawer({ taskId, onClose }) {
 
 
 // ─── 主组件 ───────────────────────────────────────────────────────
-export default function NoteView({ tasks: tasksProp = [], onSelectTask, floatMode = false }) {
+export default function NoteView({ tasks: tasksProp = [], onSelectTask, floatMode = false, selfLoadTasks = false }) {
   const [notes, setNotes] = useState([]);
   const [activeNote, setActiveNote] = useState(null);
   const [titleVal, setTitleVal] = useState('');
@@ -142,11 +142,12 @@ export default function NoteView({ tasks: tasksProp = [], onSelectTask, floatMod
     setPreviewTaskId(taskId);
   }, []);
 
-  // floatMode 下自己加载 tasks + groups
+  // floatMode / selfLoadTasks 下自己加载 tasks + groups
+  const selfLoad = floatMode || selfLoadTasks;
   const [internalTasks, setInternalTasks] = useState([]);
   const [internalGroups, setInternalGroups] = useState([]);
   useEffect(() => {
-    if (floatMode) {
+    if (selfLoad) {
       Promise.all([
         supabase.from('tasks').select('id, title, status, parent_id, group_id').order('created_at', { ascending: false }),
         supabase.from('task_groups').select('*').order('sort_order', { ascending: true }),
@@ -155,18 +156,18 @@ export default function NoteView({ tasks: tasksProp = [], onSelectTask, floatMod
         setInternalGroups(gData || []);
       });
     }
-  }, [floatMode]);
-  const tasks = floatMode ? internalTasks : tasksProp;
+  }, [selfLoad]);
+  const tasks = selfLoad ? internalTasks : tasksProp;
 
   // groups
   const [groups, setGroups] = useState([]);
   useEffect(() => {
-    if (!floatMode) {
+    if (!selfLoad) {
       supabase.from('task_groups').select('*').order('sort_order', { ascending: true })
         .then(({ data }) => setGroups(data || []));
     }
-  }, [floatMode]);
-  const allGroups = floatMode ? internalGroups : groups;
+  }, [selfLoad]);
+  const allGroups = selfLoad ? internalGroups : groups;
 
   // ── 拉取梳理列表，完成后自动打开最新笔记 ──
   const fetchNotes = useCallback(async () => {

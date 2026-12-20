@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { CheckSquare, FileText, Zap, BookOpen, ArrowRight, Circle, Loader2, CheckCircle2, Wallet, Shield, AlertCircle, AlertTriangle, Heart, Lock, Settings, Bot, Download } from "lucide-react";
+import { CheckSquare, FileText, Zap, BookOpen, ArrowRight, Circle, Loader2, CheckCircle2, Wallet, Shield, AlertCircle, AlertTriangle, Heart, Lock, Settings, Bot, Download, NotebookPen } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import PullToRefresh from "@/components/PullToRefresh";
@@ -20,7 +20,7 @@ const FEATURE_GRID = [
   { id: "tasks", label: "任务", icon: CheckSquare, statKey: "tasks" },
   { id: "memos", label: "备忘", icon: FileText, statKey: "memos" },
   { id: "reading", label: "阅读", icon: BookOpen, statKey: "reading" },
-  { id: "quicknotes", label: "随记", icon: Zap, statKey: "notes" },
+  { id: "notes", label: "梳理", icon: NotebookPen, statKey: "tasknotes" },
   { id: "health", label: "健康", icon: Heart, statKey: null },
   { id: "finance", label: "财务", icon: Wallet, statKey: null },
   { id: "vault", label: "保险箱", icon: Lock, statKey: null },
@@ -72,7 +72,7 @@ const greeting = () => {
 
 const DashboardPage = ({ onNavigate, onOpenSettings }) => {
   const { user } = useAuth();
-  const [stats, setStats] = useState({ tasks: 0, memos: 0, notes: 0, reading: 0 });
+  const [stats, setStats] = useState({ tasks: 0, memos: 0, tasknotes: 0, reading: 0 });
   const [recentTasks, setRecentTasks] = useState([]);
   const [recentNotes, setRecentNotes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -87,12 +87,12 @@ const DashboardPage = ({ onNavigate, onOpenSettings }) => {
       const [t, m, n, r, rt, rn] = await Promise.all([
         supabase.from("tasks").select("id", { count: "exact" }).eq("status", "todo"),
         supabase.from("memos").select("id", { count: "exact" }),
-        supabase.from("quick_notes").select("id", { count: "exact" }),
+        supabase.from("task_notes").select("id", { count: "exact" }),
         supabase.from("reading_items").select("id", { count: "exact" }).eq("is_read", false),
         supabase.from("tasks").select("*").order("created_at", { ascending: false }).limit(5),
-        supabase.from("quick_notes").select("*").order("created_at", { ascending: false }).limit(3),
+        supabase.from("task_notes").select("id,title,content,updated_at").order("updated_at", { ascending: false }).limit(3),
       ]);
-      setStats({ tasks: t.count || 0, memos: m.count || 0, notes: n.count || 0, reading: r.count || 0 });
+      setStats({ tasks: t.count || 0, memos: m.count || 0, tasknotes: n.count || 0, reading: r.count || 0 });
       setRecentTasks(rt.data || []);
       setRecentNotes(rn.data || []);
     } finally {
@@ -288,7 +288,7 @@ const DashboardPage = ({ onNavigate, onOpenSettings }) => {
             </button>
           </div>
 
-          {/* 5. 我的待办 + 最近随记 */}
+          {/* 5. 我的待办 + 最近梳理 */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* 我的待办 */}
             <div className="bg-white rounded-xl border border-gray-100">
@@ -319,11 +319,11 @@ const DashboardPage = ({ onNavigate, onOpenSettings }) => {
               )}
             </div>
 
-            {/* 最近随记 */}
+            {/* 最近梳理 */}
             <div className="bg-white rounded-xl border border-gray-100">
               <div className="flex items-center justify-between px-4 py-3 border-b border-gray-50">
-                <span className="text-sm font-medium text-gray-900">最近随记</span>
-                <button onClick={() => onNavigate("quicknotes")}
+                <span className="text-sm font-medium text-gray-900">最近梳理</span>
+                <button onClick={() => onNavigate("notes")}
                   className="flex items-center gap-0.5 text-xs hover:opacity-80 transition-opacity" style={{ color: GREEN }}>
                   全部 <ArrowRight className="h-3 w-3" />
                 </button>
@@ -333,14 +333,15 @@ const DashboardPage = ({ onNavigate, onOpenSettings }) => {
                   {[1, 2].map((i) => <Skeleton key={i} h="h-12" />)}
                 </div>
               ) : recentNotes.length === 0 ? (
-                <div className="px-4 py-8 text-center text-sm text-gray-400">还没有随记</div>
+                <div className="px-4 py-8 text-center text-sm text-gray-400">还没有梳理文档</div>
               ) : (
                 <div>
                   {recentNotes.map((note, i) => (
                     <div key={note.id}
                       className={`px-4 py-3 ${i < recentNotes.length - 1 ? "border-b border-gray-50" : ""}`}>
-                      <p className="text-sm text-gray-700 line-clamp-2">{note.content}</p>
-                      <p className="text-xs text-gray-400 mt-1">{relTime(note.created_at)}</p>
+                      <p className="text-sm font-medium text-gray-800 line-clamp-1">{note.title || "未命名梳理"}</p>
+                      <p className="text-xs text-gray-500 mt-1 line-clamp-2">{String(note.content || "").replace(/<[^>]+>/g, " ").trim() || "（空文档）"}</p>
+                      <p className="text-xs text-gray-400 mt-1">{relTime(note.updated_at || note.created_at)}</p>
                     </div>
                   ))}
                 </div>
