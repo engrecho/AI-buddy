@@ -3584,7 +3584,6 @@ const GroupSection = ({ group, tasks, getSubTasks, expandedTasks, toggleExpand, 
                 isSelected={selectedTask?.id === task.id}
                 colConfig={colConfig}
                 latestComments={latestComments}
-                onCreateTask={openCreate}
               />
             ))}
           </tbody>
@@ -3594,7 +3593,7 @@ const GroupSection = ({ group, tasks, getSubTasks, expandedTasks, toggleExpand, 
   );
 }; // ─── PC 抽屉 ──────────────────────────────────────────────────────
 
-const PcTaskDrawer = ({ open, mode, selectedTask, tasks, members, tags, groups, onClose, onRefresh, onOptimisticAdd, onMemberAdded, onGroupAssigned, onGoToConfig, onGoToMemo }) => (
+const PcTaskDrawer = ({ open, mode, selectedTask, tasks, members, tags, groups, onClose, onRefresh, onOptimisticAdd, onMemberAdded, onGroupAssigned, onGoToConfig, onGoToMemo, defaultGroupId = null }) => (
   <>
     <div className={`hidden md:block fixed inset-0 bg-black/20 transition-opacity duration-300 z-30 ${open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`} onClick={onClose} />
     <div className={`hidden md:flex fixed top-0 right-0 h-full w-[46vw] max-w-[760px] min-w-[520px] bg-white shadow-[-18px_0_48px_rgba(15,23,42,0.18)] border-l border-gray-100 z-40 transform transition-transform duration-300 ease-out flex-col ${open ? 'translate-x-0' : 'translate-x-full'}`}>
@@ -3612,6 +3611,7 @@ const PcTaskDrawer = ({ open, mode, selectedTask, tasks, members, tags, groups, 
               members={members}
               tags={tags}
               groups={groups}
+              defaultGroupId={defaultGroupId}
               onSave={async (form) => {
                 const id = genId();
                 const { importance, urgency, owner_ids, supporter_ids, related_member_ids, predecessor_ids, successor_ids, create_memo, ...dbForm } = form;
@@ -4295,6 +4295,7 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
                 groups={groups}
                 colConfig={colConfig}
                 latestComments={latestComments}
+                onCreateTask={openCreate}
               />
             ))}
             {ungroupedTasks.length > 0 && (
@@ -4375,6 +4376,7 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
           setTimeout(() => setShowConfig(true), 50);
         }}
         onGoToMemo={onGoToMemo}
+        defaultGroupId={createGroupId}
       />
     </div>
   );
