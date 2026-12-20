@@ -1716,7 +1716,7 @@ export default function FinancePage() {
                                 <div className="flex-1 min-w-0">
                                   <button
                                     onClick={(e) => { e.stopPropagation(); setInsuranceDetail(ins); }}
-                                    className="block w-full font-medium text-[#5a7a00] underline decoration-dotted underline-offset-2 hover:decoration-solid text-left whitespace-normal break-words leading-snug">
+                                    className="block w-full font-medium text-[#5a7a00] hover:text-[#46610a] hover:underline underline-offset-2 text-left whitespace-normal break-words leading-snug">
                                     {ins.name}
                                   </button>
                                   <div className="flex items-center gap-2 flex-wrap mt-1.5">
