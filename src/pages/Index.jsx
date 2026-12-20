@@ -427,6 +427,13 @@ const Index = () => {
   }, []);
 
   const handleNavClick = (id) => {
+    // 梳理：不走整页，直接以悬浮窗打开（默认悬浮）
+    if (id === 'notes') {
+      setFloatNoteOpen(true);
+      setConfigOpen(false);
+      setSettingsOpen(false);
+      return;
+    }
     setActiveTab(id);
     setConfigOpen(false);
     setSettingsOpen(false);
@@ -600,7 +607,9 @@ const Index = () => {
           {/* 主导航（不再包含梳理入口） */}
           <nav className='flex-1 flex flex-col items-center py-3 gap-1'>
             {navItems.filter((it) => !it.hidden).map(({ id, label, icon: Icon }) => {
-              const active = activeTab === id && !configOpen && !settingsOpen;
+              const active = id === 'notes'
+                ? (floatNoteOpen && !configOpen && !settingsOpen)
+                : (activeTab === id && !configOpen && !settingsOpen);
               return (
                 <button
                   key={id}
