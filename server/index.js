@@ -2951,8 +2951,35 @@ function newTagId() {
 
 // 把条目上以「标签名」形式存的老数据换算成标签 id（幂等，读列表前兜底执行）
 async function normalizeReadingItemTags(userId) {
-  const [tags] = await pool.query('SELECT id, name FROM task_tags WHERE user_id = ?', [userId]);
+  const [tags] = await pool.query('SELECT id, name, sort_order FROM task_tags WHERE user_id = ?', [userId]);
   const byName = new Map(tags.map((t) => [String(t.name).trim().toLowerCase(), Number(t.id)]));
+  let nextOrder = tags.reduce((m, t) => Math.max(m, Number(t.sort_order) || 0), 0) + 1;
+  // 老数据里出现、但标签表里还没有的名字：自动补登为标签，避免历史标签被丢弃
+  const ensureTagByName = async (name) => {
+    const key = name.trim().toLowerCase();
+    if (byName.has(key)) return byName.get(key);
+    const id = newTagId();
+    const color = READING_TAG_PALETTE[nextOrder % READING_TAG_PALETTE.length];
+    try {
+      await pool.query(
+        'INSERT INTO task_tags (id, user_id, name, color, sort_order) VALUES (?, ?, ?, ?, ?)',
+        [id, userId, name.trim().slice(0, 50), color, nextOrder]
+      );
+    } catch (e) {
+      const [again] = await pool.query(
+        'SELECT id FROM task_tags WHERE user_id = ? AND LOWER(name) = LOWER(?) LIMIT 1',
+        [userId, name.trim()]
+      );
+      if (again.length > 0) {
+        byName.set(key, Number(again[0].id));
+        return Number(again[0].id);
+      }
+      return null;
+    }
+    nextOrder += 1;
+    byName.set(key, id);
+    return id;
+  };
   let changedRows = 0;
   const [rows] = await pool.query(
     `SELECT id, tags FROM reading_items
@@ -2969,7 +2996,7 @@ async function normalizeReadingItemTags(userId) {
     let changed = false;
     for (const el of arr) {
       if (typeof el === 'string' && !/^\d+$/.test(el.trim())) {
-        const id = byName.get(el.trim().toLowerCase());
+        const id = await ensureTagByName(el);
         if (id) out.push(id);
         changed = true;
       } else {
