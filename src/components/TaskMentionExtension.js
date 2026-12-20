@@ -88,30 +88,34 @@ export const TaskMention = Node.create({
 
 // ─── 工具函数 ────────────────────────────────────────────────────
 function statusIcon(status) {
-  const map = { done: '✓', in_progress: '⋯', todo: '○' };
+  const map = { done: '✓', in_progress: '⋯', paused: '‖', todo: '○' };
   return map[status] || '○';
 }
 
 function chipBg(status) {
   if (status === 'done') return '#f0fdf4';
+  if (status === 'paused') return '#fffbeb';
   if (status === 'in_progress') return '#eff6ff';
   return '#f9fafb';
 }
 
 function chipText(status) {
   if (status === 'done') return '#16a34a';
+  if (status === 'paused') return '#b45309';
   if (status === 'in_progress') return '#2563eb';
   return '#6b7280';
 }
 
 function chipBorder(status) {
   if (status === 'done') return '#bbf7d0';
+  if (status === 'paused') return '#fde68a';
   if (status === 'in_progress') return '#bfdbfe';
   return '#e5e7eb';
 }
 
 function dotColor(status) {
   if (status === 'done') return '#22c55e';
+  if (status === 'paused') return '#fbbf24';
   if (status === 'in_progress') return '#60a5fa';
   return '#d1d5db';
 }

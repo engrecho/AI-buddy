@@ -22,6 +22,11 @@ const STATUS = {
     dot: 'bg-blue-400',
     bg: 'bg-blue-100 text-blue-600',
   },
+  paused: {
+    label: '暂缓',
+    dot: 'bg-amber-400',
+    bg: 'bg-amber-100 text-amber-700',
+  },
   done: {
     label: '已完成',
     dot: 'bg-green-400',
@@ -790,7 +795,7 @@ const autoMatchGroup = (title, groups, tasks) => {
   return topGroupId;
 };
 
-const TaskForm = ({ task, tasks, members, tags, groups, onSave, onCancel, defaultParentId = null, onMemberAdded }) => {
+const TaskForm = ({ task, tasks, members, tags, groups, onSave, onCancel, defaultParentId = null, defaultGroupId = null, onMemberAdded }) => {
 const isNew = !task;
 const [form, setForm] = useState({
   title: task?.title || '',
@@ -800,7 +805,7 @@ const [form, setForm] = useState({
   importance: task?.importance || 'normal',
   urgency: task?.urgency || 'normal',
   parent_id: task?.parent_id ?? defaultParentId,
-  group_id: task?.group_id ?? null,
+  group_id: task?.group_id ?? defaultGroupId ?? null,
   due_date: task?.due_date ? task.due_date.slice(0, 10) : '',
   plan_date: task?.plan_date ? task.plan_date.slice(0, 10) : '',
   owner_ids: task?.owner_ids || (task?.owner_id ? [task.owner_id] : []),
@@ -813,7 +818,7 @@ const [form, setForm] = useState({
   create_memo: false,
 });
   // 自动匹配分组提示（仅新建时生效）
-const [groupAutoMatched, setGroupAutoMatched] = useState(false);
+const [groupAutoMatched, setGroupAutoMatched] = useState(defaultGroupId != null);
 
   const handleTitleChange = (e) => {
     const newTitle = e.target.value;
@@ -911,6 +916,7 @@ const [groupAutoMatched, setGroupAutoMatched] = useState(false);
             <SelectContent>
               <SelectItem value='todo'>待办</SelectItem>
               <SelectItem value='in_progress'>进行中</SelectItem>
+              <SelectItem value='paused'>暂缓</SelectItem>
               <SelectItem value='done'>已完成</SelectItem>
             </SelectContent>
           </Select>
@@ -1971,6 +1977,7 @@ export const TaskDetail = ({ task, tasks, members, tags, groups, onBack, onRefre
               {[
                 { key: 'todo', label: '待办', dot: 'bg-gray-300', activeBg: 'bg-gray-100', activeText: 'text-gray-700', activeBorder: 'border-gray-300' },
                 { key: 'in_progress', label: '进行中', dot: 'bg-blue-400', activeBg: 'bg-blue-50', activeText: 'text-blue-700', activeBorder: 'border-blue-300' },
+                { key: 'paused', label: '暂缓', dot: 'bg-amber-400', activeBg: 'bg-amber-50', activeText: 'text-amber-700', activeBorder: 'border-amber-300' },
                 { key: 'done', label: '已完成', dot: 'bg-green-400', activeBg: 'bg-green-50', activeText: 'text-green-700', activeBorder: 'border-green-300' },
               ].map(s => (
                 <button
@@ -3296,7 +3303,7 @@ const TaskMobileItem = ({ task, members, tags, groups, onSelect, isSelected }) =
   );
 }; // ─── MobileGroupSection ───────────────────────────────────────────
 
-const MobileGroupSection = ({ group, tasks, members, tags, groups, onSelect, selectedTask, defaultExpanded = true }) => {
+const MobileGroupSection = ({ group, tasks, members, tags, groups, onSelect, selectedTask, defaultExpanded = true, onCreateTask }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const groupTasks = group
     ? tasks.filter((t) => t.group_id === group.id && !t.parent_id)
@@ -3346,6 +3353,14 @@ const MobileGroupSection = ({ group, tasks, members, tags, groups, onSelect, sel
               isSelected={selectedTask?.id === task.id}
             />
           ))}
+          <button
+            type='button'
+            onClick={() => onCreateTask?.(group?.id ?? null)}
+            className='w-full flex items-center justify-center gap-1 py-2.5 text-xs font-medium active:opacity-70'
+            style={{ color: accentColor === '#9ca3af' ? '#6b7280' : accentColor }}
+          >
+            <Plus className='h-3.5 w-3.5' /> 在此分类新建任务
+          </button>
         </div>
       )}
     </div>
@@ -3378,6 +3393,7 @@ const hasFilter = filterStatus !== 'all' || filterPriority !== 'all' || filterOw
           ['all', '全部'],
           ['todo', '待办'],
           ['in_progress', '进行中'],
+          ['paused', '暂缓'],
           ['done', '已完成'],
         ].map(([v, l]) => (
           <button
@@ -3523,7 +3539,7 @@ const TableHeader = ({ colConfig }) => (
   </tr>
 ); // ─── GroupSection ─────────────────────────────────────────────────
 
-const GroupSection = ({ group, tasks, getSubTasks, expandedTasks, toggleExpand, selectedTask, handleSelectTask, members, tags, groups, colConfig, latestComments }) => {
+const GroupSection = ({ group, tasks, getSubTasks, expandedTasks, toggleExpand, selectedTask, handleSelectTask, members, tags, groups, colConfig, latestComments, onCreateTask }) => {
   const groupTasks = tasks.filter((t) => t.group_id === group.id && !t.parent_id);
   if (groupTasks.length === 0) return null;
   return (
@@ -3537,6 +3553,15 @@ const GroupSection = ({ group, tasks, getSubTasks, expandedTasks, toggleExpand, 
         />
         <span className='text-sm font-semibold text-gray-900'>{group.name}</span>
         <span className='text-xs text-gray-400'>{groupTasks.length} 项</span>
+        <button
+          type='button'
+          onClick={() => onCreateTask?.(group.id)}
+          title='在该分类下新建任务'
+          className='ml-auto flex items-center gap-0.5 text-[11px] px-2 py-0.5 rounded-full font-medium hover:opacity-85 transition-opacity'
+          style={{ backgroundColor: '#bbea3b', color: '#2d4a00' }}
+        >
+          <Plus className='h-3 w-3' /> 新建
+        </button>
       </div>
       <div className='overflow-auto'>
         <table className='w-full text-left min-w-[700px]'>
@@ -3559,6 +3584,7 @@ const GroupSection = ({ group, tasks, getSubTasks, expandedTasks, toggleExpand, 
                 isSelected={selectedTask?.id === task.id}
                 colConfig={colConfig}
                 latestComments={latestComments}
+                onCreateTask={openCreate}
               />
             ))}
           </tbody>
@@ -3670,6 +3696,13 @@ const TasksPage = ({ initialTaskId, onInitialTaskConsumed, onGoToMemo, onTasksLo
   const [expandedTasks, setExpandedTasks] = useState(new Set());
   const [selectedTask, setSelectedTask] = useState(null);
   const [isCreating, setIsCreating] = useState(false);
+  // 新建任务时预置的分类（null = 未分组）
+  const [createGroupId, setCreateGroupId] = useState(null);
+  const openCreate = (groupId = null) => {
+    setCreateGroupId(groupId);
+    setSelectedTask(null);
+    setIsCreating(true);
+  };
   const [showConfig, setShowConfig] = useState(false);
   const [viewMode, setViewMode] = useState('list'); // 'list' | 'kanban'
   const [searchTerm, setSearchTerm] = useState('');
@@ -4022,7 +4055,7 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
     showFilterPanel,
     setShowFilterPanel,
   };
-  const CreatePanel = ({ onCancel }) => (
+  const CreatePanel = ({ onCancel, defaultGroupId = null }) => (
     <>
       <div className='flex items-center gap-3 px-4 md:px-6 h-12 md:h-14 border-b border-gray-100 flex-shrink-0'>
         <button onClick={onCancel} className='md:hidden text-gray-500'>
@@ -4034,7 +4067,7 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
         </button>
       </div>
       <div className='flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-5 min-h-0'>
-        <TaskForm tasks={tasks} members={members} tags={tags} groups={groups} onSave={handleCreate} onCancel={onCancel} onMemberAdded={fetchMembers} />
+        <TaskForm tasks={tasks} members={members} tags={tags} groups={groups} onSave={handleCreate} onCancel={onCancel} defaultGroupId={defaultGroupId} onMemberAdded={fetchMembers} />
       </div>
     </>
   );
@@ -4104,6 +4137,7 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
                     groups={groups}
                     onSelect={handleSelectTask}
                     selectedTask={selectedTask}
+                    onCreateTask={openCreate}
                   />
                 ))}
                 {ungroupedTasks.length > 0 && (
@@ -4116,6 +4150,7 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
                     onSelect={handleSelectTask}
                     selectedTask={selectedTask}
                     defaultExpanded={groupedTasks.length === 0}
+                    onCreateTask={openCreate}
                   />
                 )}
               </div>
@@ -4134,7 +4169,7 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
           </PullToRefresh>
         )}
         <button
-          onClick={() => setIsCreating(true)}
+          onClick={() => openCreate(null)}
           className='fixed right-4 w-11 h-11 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-all z-20'
           style={{
             bottom: 'calc(56px + env(safe-area-inset-bottom, 0px) + 12px)',
@@ -4150,7 +4185,7 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
       {mobileDetailVisible && (
         <div className='md:hidden flex flex-col h-full w-full bg-white'>
           {isCreating ? (
-            <CreatePanel onCancel={() => setIsCreating(false)} />
+            <CreatePanel defaultGroupId={createGroupId} onCancel={() => setIsCreating(false)} />
           ) : selectedTask ? (
             <TaskDetail
               key={selectedTask.id}
@@ -4202,10 +4237,7 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
           </div>
           {viewMode === 'list' && (
             <button
-              onClick={() => {
-                setIsCreating(true);
-                setSelectedTask(null);
-              }}
+              onClick={() => openCreate(null)}
               className='flex items-center gap-1.5 h-8 px-3 rounded-lg text-sm border-0 text-[#2d4a00]'
               style={{ backgroundColor: '#bbea3b' }}
             >
@@ -4271,6 +4303,15 @@ const [showFilterPanel, setShowFilterPanel] = useState(false);
                   <FolderOpen className='h-4 w-4 text-gray-400' />
                   <span className='text-sm font-semibold text-gray-900'>未分组</span>
                   <span className='text-xs text-gray-400'>{ungroupedTasks.length} 项</span>
+                  <button
+                    type='button'
+                    onClick={() => openCreate(null)}
+                    title='在未分组下新建任务'
+                    className='ml-auto flex items-center gap-0.5 text-[11px] px-2 py-0.5 rounded-full font-medium hover:opacity-85 transition-opacity'
+                    style={{ backgroundColor: '#bbea3b', color: '#2d4a00' }}
+                  >
+                    <Plus className='h-3 w-3' /> 新建
+                  </button>
                 </div>
                 <div className='overflow-auto'>
                   <table className='w-full text-left min-w-[700px]'>

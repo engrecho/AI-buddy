@@ -426,7 +426,7 @@ function TaskLinker({ form, setForm, tasks }) {
           <div className='absolute z-20 left-0 right-0 top-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto'>
             {filtered.map((t, __dnd_i) => (
               <button key={t.id} type='button' onClick={() => addTask(t)} className='w-full text-left px-3 py-2 text-xs hover:bg-gray-50 flex items-center gap-2'>
-                <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${t.status === 'done' ? 'bg-green-400' : t.status === 'in_progress' ? 'bg-blue-400' : 'bg-gray-300'}`} />
+                <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${t.status === 'done' ? 'bg-green-400' : t.status === 'in_progress' ? 'bg-blue-400' : t.status === 'paused' ? 'bg-amber-400' : 'bg-gray-300'}`} />
                 <span className='truncate'>{t.title}</span>
               </button>
             ))}
@@ -900,7 +900,7 @@ function RelatedTasksEditor({ relatedTaskIds = [], tasks = [], onGoToTask, onSav
                     onMouseDown={(e) => { e.preventDefault(); handleAdd(t); }}
                     className='w-full flex items-center gap-2 px-3 py-2 text-xs text-left hover:bg-gray-50 transition-colors'
                   >
-                    <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${t.status === 'done' ? 'bg-green-400' : t.status === 'in_progress' ? 'bg-blue-400' : 'bg-gray-300'}`} />
+                    <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${t.status === 'done' ? 'bg-green-400' : t.status === 'in_progress' ? 'bg-blue-400' : t.status === 'paused' ? 'bg-amber-400' : 'bg-gray-300'}`} />
                     <span className='flex-1 truncate text-gray-700'>{t.title}</span>
                   </button>
                 ))
@@ -914,7 +914,7 @@ function RelatedTasksEditor({ relatedTaskIds = [], tasks = [], onGoToTask, onSav
         <div className='space-y-1 mb-2'>
           {relatedTasks.map((t) => (
             <div key={t.id} className='flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-50 text-xs text-gray-700'>
-              <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${t.status === 'done' ? 'bg-green-400' : t.status === 'in_progress' ? 'bg-blue-400' : 'bg-gray-300'}`} />
+              <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${t.status === 'done' ? 'bg-green-400' : t.status === 'in_progress' ? 'bg-blue-400' : t.status === 'paused' ? 'bg-amber-400' : 'bg-gray-300'}`} />
               <span className='flex-1 truncate'>{t.title}</span>
               {onGoToTask && (
                 <button
