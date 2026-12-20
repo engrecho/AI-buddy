@@ -680,7 +680,6 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
     ? categories.map((c) => c.name)
     : Array.from(new Set(items.map((i) => (i.category || "").trim()).filter(Boolean)))
       .sort((a, b) => a.localeCompare(b, "zh"));
-  const categoryColorMap = Object.fromEntries(categories.map((c) => [c.name, c.color]));
 
   const filteredItems = items.filter((item) => {
     if (activeTag === "starred") { if (!item.is_starred) return false; }
