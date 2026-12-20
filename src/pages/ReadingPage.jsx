@@ -4,7 +4,7 @@ import {
   Star, Tag, Trash2, Menu, X, ChevronDown, AlertTriangle,
   Wand2, Download, PlayCircle, FileText, Link as LinkIcon,
   Pencil, Copy, FolderOpen, RefreshCw, FileVideo, FileImage,
-  FileAudio, FileCode2, ChevronRight, Eye,
+  FileAudio, FileCode2, ChevronRight, Eye, Settings2, ChevronUp, Inbox,
 } from "lucide-react";
 import { supabase, batchQuery } from "@/integrations/supabase/client";
 import { genId } from "@/lib/utils";
@@ -144,6 +144,25 @@ async function classifyWithAI(title, summary, url, tagNames) {
   return [];
 }
 
+// ─── 阅读分类（独立实体，存 reading_categories 表） ────────────────
+const READING_CATEGORY_PALETTE = ['#6366f1', '#0891b2', '#7c3aed', '#db2777', '#ea580c', '#16a34a', '#0ea5e9', '#9333ea'];
+
+async function readingCategoryRequest(path = '', options = {}) {
+  const res = await fetch(`/api/reading/categories${path}`, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (json?.error?.message) throw new Error(json.error.message);
+  return json?.data || {};
+}
+
+async function loadReadingCategories() {
+  const data = await readingCategoryRequest();
+  return { categories: data.categories || [], uncategorized: data.uncategorized || 0 };
+}
+
 // ════════════════════════════════════════════════════════════════════
 // 主组件
 // ════════════════════════════════════════════════════════════════════
@@ -179,6 +198,10 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
   const [reparseIds, setReparseIds] = useState([]);
   const [reparseBusy, setReparseBusy] = useState(false);
   const [reparseHint, setReparseHint] = useState("");
+  // 分类：独立实体（reading_categories），条目上只存分类名
+  const [categories, setCategories] = useState([]);
+  const [uncategorizedCount, setUncategorizedCount] = useState(0);
+  const [catManagerOpen, setCatManagerOpen] = useState(false);
 
   useEffect(() => {
     // 批量获取：一次请求拉取阅读列表 + 标签
@@ -193,6 +216,13 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
       setItems(loadedItems);
       setTags(tagsRes.data || []);
       setLoading(false);
+      // 分类读表（不阻塞列表渲染）
+      loadReadingCategories()
+        .then(({ categories: cats, uncategorized }) => {
+          setCategories(cats);
+          setUncategorizedCount(uncategorized);
+        })
+        .catch(() => {});
       // 若有 initialReadingId，自动打开对应条目的编辑详情
       if (initialReadingId) {
         const target = loadedItems.find((it) => String(it.id) === String(initialReadingId));
@@ -214,12 +244,25 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
       .limit(200);
     setItems(data || []);
     setLoading(false);
+    refreshCategories();
   };
 
   // 统一从 task_tags 读取标签
   const fetchTags = async () => {
     const { data } = await supabase.from("task_tags").select("*").order("created_at", { ascending: true });
     setTags(data || []);
+  };
+
+  // 分类列表 + 未分类计数（失败时静默，不打断阅读列表）
+  const refreshCategories = async () => {
+    try {
+      const { categories: cats, uncategorized } = await loadReadingCategories();
+      setCategories(cats);
+      setUncategorizedCount(uncategorized);
+      return cats;
+    } catch {
+      return null;
+    }
   };
 
   // ── 文章操作 ──────────────────────────────────────────────────────
@@ -397,6 +440,7 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
     setDeleteConfirmId(null);
     try {
       await supabase.from("reading_items").update({ deleted_at: now }).eq("id", id);
+      refreshCategories();
     } catch (e) {
       setItems(snapshot);
       toast.error("删除失败");
@@ -522,6 +566,7 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
         .update(payload)
         .eq("id", snapshotItem.id);
       if (error) throw error;
+      refreshCategories();
     } catch (e) {
       // 回滚
       setItems((prev) => prev.map((it) => it.id === snapshotItem.id ? { ...it, ...snapshotItem } : it));
@@ -630,15 +675,19 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
   };
 
   // ── 过滤逻辑 ──────────────────────────────────────────────────────
-  // 从现有条目聚合出分类列表（category 为自由字符串，可能来自 API/编辑表单）
-  const categories = Array.from(
-    new Set(items.map((i) => (i.category || "").trim()).filter(Boolean))
-  ).sort((a, b) => a.localeCompare(b, "zh"));
+  // 分类来自 reading_categories 表；接口异常时退回「从已加载条目聚合」保证可用
+  const categoryNames = categories.length > 0
+    ? categories.map((c) => c.name)
+    : Array.from(new Set(items.map((i) => (i.category || "").trim()).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, "zh"));
+  const categoryColorMap = Object.fromEntries(categories.map((c) => [c.name, c.color]));
 
   const filteredItems = items.filter((item) => {
     if (activeTag === "starred") { if (!item.is_starred) return false; }
     else if (activeTag !== "all") { if (!(item.tags || []).includes(activeTag)) return false; }
-    if (activeCategory !== "all" && (item.category || "").trim() !== activeCategory) return false;
+    if (activeCategory === "__none__") {
+      if ((item.category || "").trim()) return false;
+    } else if (activeCategory !== "all" && (item.category || "").trim() !== activeCategory) return false;
     if (readFilter === "unread") return !item.is_read;
     if (readFilter === "read") return item.is_read;
     if (platformFilter !== "all" && (item.platform || "web") !== platformFilter) return false;
@@ -648,7 +697,6 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
   const tagMap = Object.fromEntries(tags.map((t) => [t.id, t]));
 
   // ── 侧边栏内容（PC 和移动端抽屉共用） ────────────────────────────
-  const CATEGORY_COLORS = ['#6366f1', '#0891b2', '#7c3aed', '#db2777', '#ea580c', '#16a34a', '#0ea5e9', '#9333ea'];
   const SidebarContent = () => (
     <div className="flex flex-col h-full">
       <div className="px-3 pt-4 pb-2 flex items-center justify-between flex-shrink-0">
@@ -673,24 +721,57 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
           color="#f59e0b"
         />
 
-        {categories.length > 0 && (
-          <>
-            <div className="mx-3 my-2 border-t border-gray-100" />
-            <div className="px-3 pt-1 pb-2">
-              <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">分类</span>
-            </div>
-            {categories.map((cat, idx) => (
-              <SideItem
-                key={cat}
-                active={activeCategory === cat}
-                onClick={() => { setActiveCategory(activeCategory === cat ? "all" : cat); setIsSidebarOpen(false); }}
-                label={cat}
-                count={items.filter((i) => (i.category || "").trim() === cat).length}
-                icon={<FolderOpen className="h-3.5 w-3.5" />}
-                color={CATEGORY_COLORS[idx % CATEGORY_COLORS.length]}
-              />
-            ))}
-          </>
+        <div className="mx-3 my-2 border-t border-gray-100" />
+        <div className="px-3 pt-1 pb-2 flex items-center justify-between">
+          <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">分类</span>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => { setCatManagerOpen(true); setIsSidebarOpen(false); }}
+              className="p-1 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+              title="新建 / 管理分类"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => { setCatManagerOpen(true); setIsSidebarOpen(false); }}
+              className="p-1 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+              title="管理分类（改名 / 合并 / 删除 / 排序）"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+        {categories.map((cat) => (
+          <SideItem
+            key={cat.id}
+            active={activeCategory === cat.name}
+            onClick={() => {
+              setActiveCategory(activeCategory === cat.name ? "all" : cat.name);
+              setIsSidebarOpen(false);
+            }}
+            label={cat.name}
+            count={cat.item_count}
+            icon={<FolderOpen className="h-3.5 w-3.5" />}
+            color={cat.color}
+          />
+        ))}
+        {uncategorizedCount > 0 && (
+          <SideItem
+            active={activeCategory === "__none__"}
+            onClick={() => {
+              setActiveCategory(activeCategory === "__none__" ? "all" : "__none__");
+              setIsSidebarOpen(false);
+            }}
+            label="未分类"
+            count={uncategorizedCount}
+            icon={<Inbox className="h-3.5 w-3.5" />}
+            color="#9ca3af"
+          />
+        )}
+        {categories.length === 0 && uncategorizedCount === 0 && (
+          <p className="px-3 pb-2 text-xs text-gray-400 leading-relaxed">
+            还没有分类，点上方 ＋ 建一个，或在条目里直接归类
+          </p>
         )}
 
         {tags.length > 0 && (
@@ -718,6 +799,7 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
   );
 
   const activeTagLabel =
+    activeCategory === "__none__" ? "未分类" :
     activeCategory !== "all" ? activeCategory :
     activeTag === "all" ? "全部" :
     activeTag === "starred" ? "星标" :
@@ -985,7 +1067,7 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
                         </div>
                       ) : (
                         <select
-                          value={form.category && categories.includes(form.category) ? form.category : (form.category || "")}
+                          value={form.category && categoryNames.includes(form.category) ? form.category : (form.category || "")}
                           onChange={(e) => {
                             const v = e.target.value;
                             if (v === "__new__") setCatInputOpen(true);
@@ -994,10 +1076,10 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
                           className="w-full h-9 px-3 rounded-md border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
                         >
                           <option value="">未分类</option>
-                          {categories.map((c) => (
+                          {categoryNames.map((c) => (
                             <option key={c} value={c}>{c}</option>
                           ))}
-                          {form.category && !categories.includes(form.category) && (
+                          {form.category && !categoryNames.includes(form.category) && (
                             <option value={form.category}>当前：{form.category}</option>
                           )}
                           <option value="__new__">＋ 新建分类…</option>
@@ -1167,6 +1249,18 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
         </div>
       )}
 
+      {/* 分类管理 Dialog */}
+      <CategoryManagerDialog
+        open={catManagerOpen}
+        onOpenChange={setCatManagerOpen}
+        categories={categories}
+        uncategorized={uncategorizedCount}
+        onRefresh={async () => {
+          await refreshCategories();
+          fetchItems();
+        }}
+      />
+
       {/* 编辑 Dialog */}
       <Dialog open={!!editingItem} onOpenChange={(open) => { if (!open) setEditingItem(null); }}>
         <DialogContent className="w-full max-w-2xl mx-auto sm:rounded-xl rounded-none sm:max-h-[90dvh] max-h-[100dvh] overflow-y-auto">
@@ -1256,7 +1350,7 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
                   </div>
                 ) : (
                   <select
-                    value={editForm.category && categories.includes(editForm.category) ? editForm.category : (editForm.category || "")}
+                    value={editForm.category && categoryNames.includes(editForm.category) ? editForm.category : (editForm.category || "")}
                     onChange={(e) => {
                       const v = e.target.value;
                       if (v === "__new__") setEditCatInputOpen(true);
@@ -1265,10 +1359,10 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
                     className="w-full h-9 px-3 rounded-md border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
                   >
                     <option value="">未分类</option>
-                    {categories.map((c) => (
+                    {categoryNames.map((c) => (
                       <option key={c} value={c}>{c}</option>
                     ))}
-                    {editForm.category && !categories.includes(editForm.category) && (
+                    {editForm.category && !categoryNames.includes(editForm.category) && (
                       <option value={editForm.category}>当前：{editForm.category}</option>
                     )}
                     <option value="__new__">＋ 新建分类…</option>
@@ -1774,6 +1868,277 @@ function ArticleRow({ item, tagMap, onToggleRead, onToggleStar, onDelete, onEdit
         </div>
       </div>
     </div>
+  );
+}
+
+// ── 子组件：分类管理（新建 / 改名 / 改色 / 排序 / 合并 / 删除）──────────
+function CategoryManagerDialog({ open, onOpenChange, categories, uncategorized, onRefresh }) {
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState("");
+  const [editingId, setEditingId] = useState(null);
+  const [editName, setEditName] = useState("");
+  const [mergingId, setMergingId] = useState(null);
+  const [mergeTarget, setMergeTarget] = useState("");
+  const [confirmId, setConfirmId] = useState(null);
+
+  const run = async (key, fn) => {
+    setBusy(key);
+    try {
+      await fn();
+    } catch (e) {
+      toast.error(e.message || "操作失败");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const handleCreate = () => {
+    const name = newName.trim();
+    if (!name) { toast.error("请输入分类名"); return; }
+    run("create", async () => {
+      await readingCategoryRequest("", { method: "POST", body: JSON.stringify({ name }) });
+      setNewName("");
+      await onRefresh?.();
+      toast.success(`已新建分类「${name}」`);
+    });
+  };
+
+  const handleRename = (cat) => {
+    const name = editName.trim();
+    if (!name || name === cat.name) { setEditingId(null); return; }
+    run(`rename-${cat.id}`, async () => {
+      const data = await readingCategoryRequest(`/${cat.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name }),
+      });
+      setEditingId(null);
+      await onRefresh?.();
+      toast.success(
+        data?.moved_items
+          ? `已改名为「${name}」，${data.moved_items} 条条目已同步`
+          : `已改名为「${name}」`
+      );
+    });
+  };
+
+  const handleColor = (cat) => {
+    const idx = READING_CATEGORY_PALETTE.indexOf(cat.color);
+    const next = READING_CATEGORY_PALETTE[(idx + 1) % READING_CATEGORY_PALETTE.length];
+    run(`color-${cat.id}`, async () => {
+      await readingCategoryRequest(`/${cat.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ color: next }),
+      });
+      await onRefresh?.();
+    });
+  };
+
+  const handleMove = (index, dir) => {
+    const next = [...categories];
+    const target = index + dir;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    run("reorder", async () => {
+      await readingCategoryRequest("/reorder", {
+        method: "POST",
+        body: JSON.stringify({ ids: next.map((c) => c.id) }),
+      });
+      await onRefresh?.();
+    });
+  };
+
+  const handleMerge = (cat) => {
+    if (!mergeTarget) { toast.error("请选择目标分类"); return; }
+    run(`merge-${cat.id}`, async () => {
+      const data = await readingCategoryRequest(`/${cat.id}?to=${encodeURIComponent(mergeTarget)}`, { method: "DELETE" });
+      setMergingId(null);
+      setMergeTarget("");
+      await onRefresh?.();
+      toast.success(`已合并进「${mergeTarget}」，移动 ${data?.moved_items || 0} 条条目`);
+    });
+  };
+
+  const handleDelete = (cat) => {
+    run(`delete-${cat.id}`, async () => {
+      const data = await readingCategoryRequest(`/${cat.id}`, { method: "DELETE" });
+      setConfirmId(null);
+      await onRefresh?.();
+      toast.success(
+        data?.moved_items
+          ? `已删除分类，${data.moved_items} 条条目归为「未分类」`
+          : "已删除分类"
+      );
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) { setEditingId(null); setMergingId(null); setConfirmId(null); } onOpenChange(o); }}>
+      <DialogContent className="w-full max-w-lg mx-auto sm:rounded-xl rounded-none max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Settings2 className="h-4 w-4" />
+            管理分类
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="mt-2 space-y-4">
+          <div className="flex items-center gap-2">
+            <Input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreate(); } }}
+              placeholder="新分类名，如：工作 / 学习 / 视频"
+            />
+            <Button onClick={handleCreate} disabled={busy === "create"} className="flex-shrink-0">
+              {busy === "create" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+              <span className="ml-1">新建</span>
+            </Button>
+          </div>
+
+          <div className="rounded-lg border border-gray-200 divide-y divide-gray-100">
+            {categories.length === 0 && (
+              <div className="px-3 py-6 text-center text-sm text-gray-400">
+                还没有分类。新建一个，或在条目里直接归类。
+              </div>
+            )}
+            {categories.map((cat, index) => (
+              <div key={cat.id} className="px-3 py-2.5">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleColor(cat)}
+                    className="w-4 h-4 rounded-full flex-shrink-0 ring-1 ring-black/5"
+                    style={{ backgroundColor: cat.color }}
+                    title="点击切换颜色"
+                  />
+                  {editingId === cat.id ? (
+                    <>
+                      <Input
+                        autoFocus
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") { e.preventDefault(); handleRename(cat); }
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                        className="h-8 flex-1"
+                      />
+                      <button
+                        onClick={() => handleRename(cat)}
+                        disabled={busy === `rename-${cat.id}`}
+                        className="p-1 rounded text-green-600 hover:bg-green-50"
+                        title="保存"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                      <button onClick={() => setEditingId(null)} className="p-1 rounded text-gray-400 hover:bg-gray-100" title="取消">
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex-1 truncate text-sm text-gray-800">{cat.name}</span>
+                      <span className="text-xs text-gray-400 tabular-nums flex-shrink-0">{cat.item_count}</span>
+                      <div className="flex items-center gap-0.5 flex-shrink-0">
+                        <button
+                          onClick={() => handleMove(index, -1)}
+                          disabled={index === 0 || busy === "reorder"}
+                          className="p-1 rounded text-gray-400 hover:bg-gray-100 disabled:opacity-30"
+                          title="上移"
+                        >
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleMove(index, 1)}
+                          disabled={index === categories.length - 1 || busy === "reorder"}
+                          className="p-1 rounded text-gray-400 hover:bg-gray-100 disabled:opacity-30 rotate-180"
+                          title="下移"
+                        >
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => { setEditingId(cat.id); setEditName(cat.name); setConfirmId(null); setMergingId(null); }}
+                          className="p-1 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+                          title="改名"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => {
+                            setMergingId(mergingId === cat.id ? null : cat.id);
+                            setMergeTarget("");
+                            setConfirmId(null);
+                            setEditingId(null);
+                          }}
+                          className="p-1 rounded text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
+                          title="合并到其它分类"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => { setConfirmId(cat.id); setMergingId(null); setEditingId(null); }}
+                          className="p-1 rounded text-gray-400 hover:text-red-500 hover:bg-red-50"
+                          title="删除分类"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {mergingId === cat.id && (
+                  <div className="mt-2 pl-6 flex items-center gap-2">
+                    <select
+                      value={mergeTarget}
+                      onChange={(e) => setMergeTarget(e.target.value)}
+                      className="flex-1 h-8 px-2 rounded-md border border-gray-200 bg-white text-sm"
+                    >
+                      <option value="">合并到…</option>
+                      {categories.filter((c) => c.id !== cat.id).map((c) => (
+                        <option key={c.id} value={c.name}>{c.name}（{c.item_count}）</option>
+                      ))}
+                    </select>
+                    <Button
+                      size="sm"
+                      onClick={() => handleMerge(cat)}
+                      disabled={!mergeTarget || busy === `merge-${cat.id}`}
+                      className="h-8"
+                    >
+                      合并
+                    </Button>
+                  </div>
+                )}
+
+                {confirmId === cat.id && (
+                  <div className="mt-2 pl-6 flex items-center gap-2 flex-wrap">
+                    <span className="text-xs text-gray-500">
+                      {cat.item_count > 0
+                        ? `删除后这 ${cat.item_count} 条条目会变成「未分类」（条目本身不删）`
+                        : "该分类下没有条目"}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => handleDelete(cat)}
+                      disabled={busy === `delete-${cat.id}`}
+                      className="h-7"
+                    >
+                      确认删除
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setConfirmId(null)} className="h-7">取消</Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <p className="text-xs text-gray-400 leading-relaxed">
+            分类是独立对象：改名会自动同步到所有条目，删除只把条目改成「未分类」，合并会把条目搬过去。
+            {uncategorized > 0 && ` 当前有 ${uncategorized} 条未分类条目。`}
+          </p>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

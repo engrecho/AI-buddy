@@ -2694,6 +2694,247 @@ app.get('/api/insurances/summary', authMiddleware, async (req, res) => {
   }
 });
 
+// ════════════════════════════════════════════════════════════
+// 阅读分类（reading_categories）
+// 分类是独立实体；reading_items.category 仍保存分类名字符串，改名时级联更新
+// ════════════════════════════════════════════════════════════
+const READING_CATEGORY_PALETTE = ['#6366f1', '#0891b2', '#7c3aed', '#db2777', '#ea580c', '#16a34a', '#0ea5e9', '#9333ea'];
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function normalizeCategoryName(value) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, 100);
+}
+
+// 把条目上出现过、但还没登记的分类名自动补登（兼容 buddy-skill / API 直接写 category）
+async function syncReadingCategoriesFromItems(userId) {
+  const [rows] = await pool.query(
+    `SELECT TRIM(category) AS name FROM reading_items
+      WHERE user_id = ? AND deleted_at IS NULL AND category IS NOT NULL AND TRIM(category) <> ''
+      GROUP BY TRIM(category)`,
+    [userId]
+  );
+  if (rows.length === 0) return;
+  const [existing] = await pool.query('SELECT name FROM reading_categories WHERE user_id = ?', [userId]);
+  const known = new Set(existing.map((r) => r.name));
+  const missing = rows.map((r) => r.name).filter((n) => n && !known.has(n));
+  if (missing.length === 0) return;
+  const [[maxRow]] = await pool.query(
+    'SELECT COALESCE(MAX(sort_order), 0) AS m FROM reading_categories WHERE user_id = ?',
+    [userId]
+  );
+  const base = Number(maxRow?.m || 0);
+  const values = missing.map((name, i) => [
+    userId, name,
+    READING_CATEGORY_PALETTE[(base + i) % READING_CATEGORY_PALETTE.length],
+    base + i + 1,
+  ]);
+  await pool.query('INSERT IGNORE INTO reading_categories (user_id, name, color, sort_order) VALUES ?', [values]);
+}
+
+async function listReadingCategories(userId) {
+  const [rows] = await pool.query(
+    `SELECT c.id, c.name, c.color, c.sort_order, c.created_at,
+            (SELECT COUNT(*) FROM reading_items i
+              WHERE i.user_id = c.user_id AND i.deleted_at IS NULL AND TRIM(i.category) = c.name) AS item_count
+       FROM reading_categories c
+      WHERE c.user_id = ?
+      ORDER BY c.sort_order ASC, c.id ASC`,
+    [userId]
+  );
+  const [[noneRow]] = await pool.query(
+    `SELECT COUNT(*) AS n FROM reading_items
+      WHERE user_id = ? AND deleted_at IS NULL AND (category IS NULL OR TRIM(category) = '')`,
+    [userId]
+  );
+  return {
+    categories: rows.map((r) => ({
+      id: Number(r.id),
+      name: r.name,
+      color: r.color,
+      sort_order: Number(r.sort_order || 0),
+      item_count: Number(r.item_count || 0),
+      created_at: r.created_at,
+    })),
+    uncategorized: Number(noneRow?.n || 0),
+  };
+}
+
+// 分类列表（含条目数、未分类条目数）
+app.get('/api/reading/categories', authMiddleware, async (req, res) => {
+  try {
+    await syncReadingCategoriesFromItems(req.user.id);
+    const data = await listReadingCategories(req.user.id);
+    return res.json({ data, error: null });
+  } catch (err) {
+    console.error('reading categories GET error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
+// 新建分类（允许空分类）
+app.post('/api/reading/categories', authMiddleware, async (req, res) => {
+  try {
+    const name = normalizeCategoryName(req.body?.name);
+    if (!name) return res.json({ data: null, error: { message: '分类名称不能为空' } });
+    const [dup] = await pool.query(
+      'SELECT id FROM reading_categories WHERE user_id = ? AND name = ?',
+      [req.user.id, name]
+    );
+    if (dup.length > 0) return res.json({ data: null, error: { message: '同名分类已存在' } });
+    const color = HEX_COLOR_RE.test(String(req.body?.color || '')) ? String(req.body.color) : null;
+    const [[maxRow]] = await pool.query(
+      'SELECT COALESCE(MAX(sort_order), 0) AS m FROM reading_categories WHERE user_id = ?',
+      [req.user.id]
+    );
+    const nextOrder = Number(maxRow?.m || 0) + 1;
+    const finalColor = color || READING_CATEGORY_PALETTE[nextOrder % READING_CATEGORY_PALETTE.length];
+    const [ins] = await pool.query(
+      'INSERT INTO reading_categories (user_id, name, color, sort_order) VALUES (?, ?, ?, ?)',
+      [req.user.id, name, finalColor, nextOrder]
+    );
+    const data = await listReadingCategories(req.user.id);
+    return res.json({
+      data: {
+        category: { id: Number(ins.insertId), name, color: finalColor, sort_order: nextOrder, item_count: 0 },
+        ...data,
+      },
+      error: null,
+    });
+  } catch (err) {
+    console.error('reading categories POST error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
+// 改分类：名称（级联更新条目）/ 颜色 / 排序
+app.patch('/api/reading/categories/:id', authMiddleware, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) return res.json({ data: null, error: { message: 'id 必须是数字' } });
+  try {
+    const [rows] = await pool.query(
+      'SELECT id, name, color, sort_order FROM reading_categories WHERE id = ? AND user_id = ?',
+      [id, req.user.id]
+    );
+    const current = rows[0];
+    if (!current) return res.json({ data: null, error: { message: '分类不存在或无权限' } });
+
+    const body = req.body || {};
+    const hasName = Object.prototype.hasOwnProperty.call(body, 'name');
+    const nextName = hasName ? normalizeCategoryName(body.name) : current.name;
+    if (!nextName) return res.json({ data: null, error: { message: '分类名称不能为空' } });
+    if (nextName !== current.name) {
+      const [dup] = await pool.query(
+        'SELECT id FROM reading_categories WHERE user_id = ? AND name = ? AND id <> ?',
+        [req.user.id, nextName, id]
+      );
+      if (dup.length > 0) {
+        return res.json({ data: null, error: { message: '同名分类已存在，可用「合并」' } });
+      }
+    }
+    const nextColor = HEX_COLOR_RE.test(String(body.color || '')) ? String(body.color) : current.color;
+    const nextOrder = Number.isFinite(Number(body.sort_order)) && body.sort_order !== undefined && body.sort_order !== null
+      ? Number(body.sort_order)
+      : Number(current.sort_order || 0);
+
+    let movedItems = 0;
+    if (nextName !== current.name) {
+      const [upd] = await pool.query(
+        'UPDATE reading_items SET category = ? WHERE user_id = ? AND TRIM(category) = ?',
+        [nextName, req.user.id, current.name]
+      );
+      movedItems = upd.affectedRows || 0;
+    }
+    await pool.query(
+      'UPDATE reading_categories SET name = ?, color = ?, sort_order = ? WHERE id = ? AND user_id = ?',
+      [nextName, nextColor, nextOrder, id, req.user.id]
+    );
+    const data = await listReadingCategories(req.user.id);
+    return res.json({ data: { moved_items: movedItems, ...data }, error: null });
+  } catch (err) {
+    console.error('reading categories PATCH error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
+// 删除分类：?to=<分类名或id> 时把条目并入目标分类，否则条目改为未分类
+app.delete('/api/reading/categories/:id', authMiddleware, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) return res.json({ data: null, error: { message: 'id 必须是数字' } });
+  try {
+    const [rows] = await pool.query(
+      'SELECT id, name FROM reading_categories WHERE id = ? AND user_id = ?',
+      [id, req.user.id]
+    );
+    const current = rows[0];
+    if (!current) return res.json({ data: null, error: { message: '分类不存在或无权限' } });
+
+    const rawTarget = req.query.to ? String(req.query.to).trim() : '';
+    let toName = '';
+    if (rawTarget) {
+      if (/^\d+$/.test(rawTarget)) {
+        const [targets] = await pool.query(
+          'SELECT name FROM reading_categories WHERE id = ? AND user_id = ?',
+          [Number(rawTarget), req.user.id]
+        );
+        if (targets.length === 0) return res.json({ data: null, error: { message: '目标分类不存在' } });
+        toName = targets[0].name;
+      } else {
+        toName = normalizeCategoryName(rawTarget);
+      }
+      if (toName === current.name) return res.json({ data: null, error: { message: '不能合并到自己' } });
+      // 目标分类不存在则创建，避免条目落到野字符串上
+      const [exists] = await pool.query(
+        'SELECT id FROM reading_categories WHERE user_id = ? AND name = ?',
+        [req.user.id, toName]
+      );
+      if (exists.length === 0) {
+        const [[maxRow]] = await pool.query(
+          'SELECT COALESCE(MAX(sort_order), 0) AS m FROM reading_categories WHERE user_id = ?',
+          [req.user.id]
+        );
+        const nextOrder = Number(maxRow?.m || 0) + 1;
+        await pool.query(
+          'INSERT INTO reading_categories (user_id, name, color, sort_order) VALUES (?, ?, ?, ?)',
+          [req.user.id, toName, READING_CATEGORY_PALETTE[nextOrder % READING_CATEGORY_PALETTE.length], nextOrder]
+        );
+      }
+    }
+
+    const [upd] = await pool.query(
+      'UPDATE reading_items SET category = ? WHERE user_id = ? AND TRIM(category) = ?',
+      [toName, req.user.id, current.name]
+    );
+    await pool.query('DELETE FROM reading_categories WHERE id = ? AND user_id = ?', [id, req.user.id]);
+    const data = await listReadingCategories(req.user.id);
+    return res.json({
+      data: { moved_items: upd.affectedRows || 0, merged_to: toName || null, ...data },
+      error: null,
+    });
+  } catch (err) {
+    console.error('reading categories DELETE error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
+// 分类排序：body { ids: [按新顺序排列的分类 id] }
+app.post('/api/reading/categories/reorder', authMiddleware, async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((v) => parseInt(v, 10)).filter(Number.isFinite) : [];
+    if (ids.length === 0) return res.json({ data: null, error: { message: 'ids 不能为空' } });
+    for (let i = 0; i < ids.length; i += 1) {
+      await pool.query(
+        'UPDATE reading_categories SET sort_order = ? WHERE id = ? AND user_id = ?',
+        [i + 1, ids[i], req.user.id]
+      );
+    }
+    const data = await listReadingCategories(req.user.id);
+    return res.json({ data, error: null });
+  } catch (err) {
+    console.error('reading categories reorder error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
 // SELECT
 app.get('/api/:table', requireAuthForBusinessTable, async (req, res) => {
   const { table } = req.params;
@@ -3249,8 +3490,10 @@ app.post('/api/v1/tasks/organize', apiKeyAuth, async (req, res) => {
 // tags 返回对象数组（含 id/name/color）；快捷指令里 name 可直接用于提交
 app.get('/api/v1/reading/meta', apiKeyAuth, async (req, res) => {
   try {
+    // 分类以 reading_categories 表为准（含空分类），先把条目上的野分类补登进来
+    await syncReadingCategoriesFromItems(req.user.id);
     const [catRows] = await pool.query(
-      'SELECT DISTINCT category FROM reading_items WHERE user_id = ? AND deleted_at IS NULL AND category IS NOT NULL AND TRIM(category) <> \'\' ORDER BY category',
+      'SELECT name FROM reading_categories WHERE user_id = ? ORDER BY sort_order ASC, id ASC',
       [req.user.id]
     );
     const [tagRows] = await pool.query(
@@ -3259,7 +3502,7 @@ app.get('/api/v1/reading/meta', apiKeyAuth, async (req, res) => {
     );
     res.json({
       data: {
-        categories: catRows.map(r => r.category.trim()),
+        categories: catRows.map(r => r.name),
         tags: tagRows.map(r => ({ id: Number(r.id), name: r.name, color: r.color })),
       },
       error: null,

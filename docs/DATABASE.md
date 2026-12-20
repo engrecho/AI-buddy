@@ -38,6 +38,7 @@
 | `memos` | 备忘录 | AUTO_INCREMENT | **是**（`deleted_at`） |
 | `task_notes` | 梳理文档 | 手写 bigint | 否 |
 | `reading_items` | 阅读收藏 | 手写 bigint | **是**（`deleted_at`） |
+| `reading_categories` | 阅读分类（独立实体） | AUTO_INCREMENT | 否 |
 | `quick_notes` | 随记 | AUTO_INCREMENT | 否 |
 | `health_profiles` | 健康档案（就诊人） | AUTO_INCREMENT | 否 |
 | `health_visits` | 就诊记录 | AUTO_INCREMENT | 否 |
@@ -263,6 +264,28 @@ CREATE TABLE `reading_items` (
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 ```
+
+---
+
+## 10.1 reading_categories（阅读分类）
+
+分类是独立实体；`reading_items.category` 仍存分类名（字符串），改名时服务端级联更新。
+
+```sql
+CREATE TABLE `reading_categories` (
+    `id`         BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    `user_id`    BIGINT NOT NULL,
+    `name`       VARCHAR(100) NOT NULL,
+    `color`      VARCHAR(20) NOT NULL DEFAULT '#6366f1',
+    `sort_order` INT NOT NULL DEFAULT 0,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `uniq_reading_categories_user_name` (`user_id`, `name`)
+);
+```
+
+接口：`GET/POST /api/reading/categories`、`PATCH/DELETE /api/reading/categories/:id`（`?to=` 合并）、`POST /api/reading/categories/reorder`。
+条目上出现但表里没有的分类名，会在读取列表时自动补登。
 
 ---
 

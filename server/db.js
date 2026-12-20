@@ -56,6 +56,10 @@ export const TABLE_COLUMNS = {
     'is_read', 'is_starred', 'is_offline', 'offline_path', 'tags',
     'deleted_at', 'created_at'
   ],
+  // 阅读分类（分类是独立实体，条目上的 category 存分类名）
+  reading_categories: [
+    'id', 'user_id', 'name', 'color', 'sort_order', 'created_at', 'updated_at'
+  ],
   quick_notes: [
     'id', 'user_id', 'content', 'tags', 'created_at'
   ],
@@ -149,6 +153,7 @@ export const DATETIME_COLUMNS = {
   memos: ['deleted_at', 'created_at', 'updated_at'],
   task_notes: ['created_at', 'updated_at'],
   reading_items: ['deleted_at', 'created_at'],
+  reading_categories: ['created_at', 'updated_at'],
   quick_notes: ['created_at'],
   users: ['created_at', 'last_login_at'],
   rss_sources: ['last_fetched_at', 'created_at', 'updated_at'],
