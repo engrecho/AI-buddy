@@ -33,7 +33,7 @@
 | `tasks` | 核心任务 | 手写 bigint | 否 |
 | `task_groups` | 任务分组 / 看板泳道 | 手写 bigint | 否 |
 | `task_members` | 人员 | AUTO_INCREMENT | 否 |
-| `task_tags` | 任务标签 | 手写 bigint | 否 |
+| `task_tags` | 任务标签（阅读/任务/备忘共用） | 手写 bigint | 否 |
 | `task_comments` | 任务评论 / 动态 | AUTO_INCREMENT | 否 |
 | `memos` | 备忘录 | AUTO_INCREMENT | **是**（`deleted_at`） |
 | `task_notes` | 梳理文档 | 手写 bigint | 否 |
@@ -179,6 +179,7 @@ CREATE TABLE `task_tags` (
     `id`         BIGINT NOT NULL PRIMARY KEY,
     `name`       VARCHAR(255) NOT NULL,
     `color`      VARCHAR(20),
+    `sort_order` INT NOT NULL DEFAULT 0,           -- 阅读侧栏排序用，其它模块忽略
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 ```

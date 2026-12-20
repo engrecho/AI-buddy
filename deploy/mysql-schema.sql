@@ -287,6 +287,7 @@ CREATE TABLE IF NOT EXISTS `task_tags` (
   `user_id` bigint(20) NOT NULL DEFAULT '0',
   `name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
   `color` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `sort_order` int(11) NOT NULL DEFAULT '0',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_task_tags_user_id` (`user_id`)

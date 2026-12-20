@@ -38,7 +38,7 @@ export const TABLE_COLUMNS = {
     'id', 'user_id', 'name', 'mis', 'created_at'
   ],
   task_tags: [
-    'id', 'user_id', 'name', 'color', 'created_at'
+    'id', 'user_id', 'name', 'color', 'sort_order', 'created_at'
   ],
   task_comments: [
     'id', 'user_id', 'task_id', 'content', 'comment_type', 'created_at'

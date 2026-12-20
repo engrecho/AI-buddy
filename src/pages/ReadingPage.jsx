@@ -163,6 +163,23 @@ async function loadReadingCategories() {
   return { categories: data.categories || [], uncategorized: data.uncategorized || 0 };
 }
 
+// ─── 阅读标签（复用 task_tags，与任务/备忘共用）──────────────────
+async function readingTagRequest(path = '', options = {}) {
+  const res = await fetch(`/api/reading/tags${path}`, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (json?.error?.message) throw new Error(json.error.message);
+  return json?.data || {};
+}
+
+async function loadReadingTags() {
+  const data = await readingTagRequest();
+  return { tags: data.tags || [], untagged: data.untagged || 0, normalized: data.normalized || 0 };
+}
+
 // ════════════════════════════════════════════════════════════════════
 // 主组件
 // ════════════════════════════════════════════════════════════════════
@@ -202,6 +219,9 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
   const [categories, setCategories] = useState([]);
   const [uncategorizedCount, setUncategorizedCount] = useState(0);
   const [catManagerOpen, setCatManagerOpen] = useState(false);
+  // 标签：复用 task_tags，条目上存标签 id 数组
+  const [untaggedCount, setUntaggedCount] = useState(0);
+  const [tagManagerOpen, setTagManagerOpen] = useState(false);
 
   useEffect(() => {
     // 批量获取：一次请求拉取阅读列表 + 标签
@@ -209,18 +229,24 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
       setLoading(true);
       const results = await batchQuery([
         { table: 'reading_items', select: 'id,url,platform,title,summary,cover_url,category,is_read,is_starred,is_offline,offline_path,tags,created_at,deleted_at', filter: ['is:deleted_at:null'], order: ['created_at:desc'], limit: 200 },
-        { table: 'task_tags', order: ['created_at:asc'] },
       ]);
-      const [itemsRes = {}, tagsRes = {}] = results;
+      const [itemsRes = {}] = results;
       const loadedItems = itemsRes.data || [];
       setItems(loadedItems);
-      setTags(tagsRes.data || []);
       setLoading(false);
-      // 分类读表（不阻塞列表渲染）
+      // 分类 / 标签读接口（不阻塞列表渲染）
       loadReadingCategories()
         .then(({ categories: cats, uncategorized }) => {
           setCategories(cats);
           setUncategorizedCount(uncategorized);
+        })
+        .catch(() => {});
+      loadReadingTags()
+        .then(({ tags: list, untagged, normalized }) => {
+          setTags(list);
+          setUntaggedCount(untagged);
+          // 老数据里以「标签名」存的条目被换算成 id 后，重新拉一次列表让 chip 生效
+          if (normalized > 0) fetchItems();
         })
         .catch(() => {});
       // 若有 initialReadingId，自动打开对应条目的编辑详情
@@ -245,12 +271,21 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
     setItems(data || []);
     setLoading(false);
     refreshCategories();
+    fetchTags();
   };
 
-  // 统一从 task_tags 读取标签
+  // 标签：接口优先（带每个标签的阅读条目数），失败退回 task_tags 直读
   const fetchTags = async () => {
-    const { data } = await supabase.from("task_tags").select("*").order("created_at", { ascending: true });
-    setTags(data || []);
+    try {
+      const { tags: list, untagged } = await loadReadingTags();
+      setTags(list);
+      setUntaggedCount(untagged);
+      return list;
+    } catch {
+      const { data } = await supabase.from("task_tags").select("*").order("created_at", { ascending: true });
+      setTags(data || []);
+      return data || [];
+    }
   };
 
   // 分类列表 + 未分类计数（失败时静默，不打断阅读列表）
@@ -683,6 +718,7 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
 
   const filteredItems = items.filter((item) => {
     if (activeTag === "starred") { if (!item.is_starred) return false; }
+    else if (activeTag === "__notag__") { if ((item.tags || []).length > 0) return false; }
     else if (activeTag !== "all") { if (!(item.tags || []).includes(activeTag)) return false; }
     if (activeCategory === "__none__") {
       if ((item.category || "").trim()) return false;
@@ -773,32 +809,60 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
           </p>
         )}
 
-        {tags.length > 0 && (
-          <>
-            <div className="mx-3 my-2 border-t border-gray-100" />
-            <div className="px-3 pt-1 pb-2">
-              <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">标签</span>
-            </div>
-          </>
-        )}
+        <div className="mx-3 my-2 border-t border-gray-100" />
+        <div className="px-3 pt-1 pb-2 flex items-center justify-between">
+          <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">标签</span>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => { setTagManagerOpen(true); setIsSidebarOpen(false); }}
+              className="p-1 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+              title="新建 / 管理标签"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => { setTagManagerOpen(true); setIsSidebarOpen(false); }}
+              className="p-1 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+              title="管理标签（改名 / 合并 / 删除 / 排序）"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
 
         {tags.map((tag) => (
           <SideItem
             key={tag.id}
             active={activeTag === tag.id}
-            onClick={() => { setActiveTag(tag.id); setIsSidebarOpen(false); }}
+            onClick={() => { setActiveTag(activeTag === tag.id ? "all" : tag.id); setIsSidebarOpen(false); }}
             label={tag.name}
-            count={items.filter((i) => (i.tags || []).includes(tag.id)).length}
+            count={tag.item_count != null ? tag.item_count : items.filter((i) => (i.tags || []).includes(tag.id)).length}
             icon={<Tag className="h-3.5 w-3.5" />}
-            color={tag.color}
+            color={tag.color || "#6b7280"}
           />
         ))}
+        {untaggedCount > 0 && (
+          <SideItem
+            active={activeTag === "__notag__"}
+            onClick={() => { setActiveTag(activeTag === "__notag__" ? "all" : "__notag__"); setIsSidebarOpen(false); }}
+            label="未打标签"
+            count={untaggedCount}
+            icon={<Inbox className="h-3.5 w-3.5" />}
+            color="#9ca3af"
+          />
+        )}
+        {tags.length === 0 && untaggedCount === 0 && (
+          <p className="px-3 pb-2 text-xs text-gray-400 leading-relaxed">
+            还没有标签，点上方 ＋ 建一个
+          </p>
+        )}
       </div>
     </div>
   );
 
   const activeTagLabel =
     activeCategory === "__none__" ? "未分类" :
+    activeTag === "__notag__" ? "未打标签" :
     activeCategory !== "all" ? activeCategory :
     activeTag === "all" ? "全部" :
     activeTag === "starred" ? "星标" :
@@ -1256,6 +1320,18 @@ const ReadingPage = ({ initialReadingId, onInitialReadingConsumed } = {}) => {
         uncategorized={uncategorizedCount}
         onRefresh={async () => {
           await refreshCategories();
+          fetchItems();
+        }}
+      />
+
+      {/* 标签管理 Dialog */}
+      <TagManagerDialog
+        open={tagManagerOpen}
+        onOpenChange={setTagManagerOpen}
+        tags={tags}
+        untagged={untaggedCount}
+        onRefresh={async () => {
+          await fetchTags();
           fetchItems();
         }}
       />
@@ -2134,6 +2210,266 @@ function CategoryManagerDialog({ open, onOpenChange, categories, uncategorized, 
           <p className="text-xs text-gray-400 leading-relaxed">
             分类是独立对象：改名会自动同步到所有条目，删除只把条目改成「未分类」，合并会把条目搬过去。
             {uncategorized > 0 && ` 当前有 ${uncategorized} 条未分类条目。`}
+          </p>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+
+// ── 子组件：标签管理（新建 / 改名 / 改色 / 排序 / 合并 / 删除）──────────
+function TagManagerDialog({ open, onOpenChange, tags, untagged, onRefresh }) {
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState("");
+  const [editingId, setEditingId] = useState(null);
+  const [editName, setEditName] = useState("");
+  const [mergingId, setMergingId] = useState(null);
+  const [mergeTarget, setMergeTarget] = useState("");
+  const [confirmId, setConfirmId] = useState(null);
+
+  const run = async (key, fn) => {
+    setBusy(key);
+    try {
+      await fn();
+    } catch (e) {
+      toast.error(e.message || "操作失败");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const handleCreate = () => {
+    const name = newName.trim();
+    if (!name) { toast.error("请输入标签名"); return; }
+    run("create", async () => {
+      await readingTagRequest("", { method: "POST", body: JSON.stringify({ name }) });
+      setNewName("");
+      await onRefresh?.();
+      toast.success(`已新建标签「${name}」`);
+    });
+  };
+
+  const handleRename = (tag) => {
+    const name = editName.trim();
+    if (!name || name === tag.name) { setEditingId(null); return; }
+    run(`rename-${tag.id}`, async () => {
+      await readingTagRequest(`/${tag.id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+      setEditingId(null);
+      await onRefresh?.();
+      toast.success(`已改名为「${name}」，任务与备忘同步生效`);
+    });
+  };
+
+  const handleColor = (tag) => {
+    const idx = READING_CATEGORY_PALETTE.indexOf(tag.color);
+    const next = READING_CATEGORY_PALETTE[(idx + 1) % READING_CATEGORY_PALETTE.length];
+    run(`color-${tag.id}`, async () => {
+      await readingTagRequest(`/${tag.id}`, { method: "PATCH", body: JSON.stringify({ color: next }) });
+      await onRefresh?.();
+    });
+  };
+
+  const handleMove = (index, dir) => {
+    const next = [...tags];
+    const target = index + dir;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    run("reorder", async () => {
+      await readingTagRequest("/reorder", {
+        method: "POST",
+        body: JSON.stringify({ ids: next.map((t) => t.id) }),
+      });
+      await onRefresh?.();
+    });
+  };
+
+  const handleMerge = (tag) => {
+    if (!mergeTarget) { toast.error("请选择目标标签"); return; }
+    run(`merge-${tag.id}`, async () => {
+      const data = await readingTagRequest(`/${tag.id}?to=${encodeURIComponent(mergeTarget)}`, { method: "DELETE" });
+      setMergingId(null);
+      setMergeTarget("");
+      await onRefresh?.();
+      toast.success(`已合并，${data?.touched_rows || 0} 条内容引用了目标标签`);
+    });
+  };
+
+  const handleDelete = (tag) => {
+    run(`delete-${tag.id}`, async () => {
+      const data = await readingTagRequest(`/${tag.id}`, { method: "DELETE" });
+      setConfirmId(null);
+      await onRefresh?.();
+      toast.success(
+        data?.touched_rows
+          ? `已删除标签，并从 ${data.touched_rows} 条内容上移除`
+          : "已删除标签"
+      );
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) { setEditingId(null); setMergingId(null); setConfirmId(null); } onOpenChange(o); }}>
+      <DialogContent className="w-full max-w-lg mx-auto sm:rounded-xl rounded-none max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Tag className="h-4 w-4" />
+            管理标签
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="mt-2 space-y-4">
+          <div className="flex items-center gap-2">
+            <Input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleCreate(); } }}
+              placeholder="新标签名，如：AI / 亲子 / 待读"
+            />
+            <Button onClick={handleCreate} disabled={busy === "create"} className="flex-shrink-0">
+              {busy === "create" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+              <span className="ml-1">新建</span>
+            </Button>
+          </div>
+
+          <div className="rounded-lg border border-gray-200 divide-y divide-gray-100">
+            {tags.length === 0 && (
+              <div className="px-3 py-6 text-center text-sm text-gray-400">
+                还没有标签。新建一个，或在条目里打标签。
+              </div>
+            )}
+            {tags.map((tag, index) => (
+              <div key={tag.id} className="px-3 py-2.5">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleColor(tag)}
+                    className="w-4 h-4 rounded-full flex-shrink-0 ring-1 ring-black/5"
+                    style={{ backgroundColor: tag.color || "#6b7280" }}
+                    title="点击切换颜色"
+                  />
+                  {editingId === tag.id ? (
+                    <>
+                      <Input
+                        autoFocus
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") { e.preventDefault(); handleRename(tag); }
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                        className="h-8 flex-1"
+                      />
+                      <button
+                        onClick={() => handleRename(tag)}
+                        disabled={busy === `rename-${tag.id}`}
+                        className="p-1 rounded text-green-600 hover:bg-green-50"
+                        title="保存"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                      <button onClick={() => setEditingId(null)} className="p-1 rounded text-gray-400 hover:bg-gray-100" title="取消">
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex-1 truncate text-sm text-gray-800">{tag.name}</span>
+                      <span className="text-xs text-gray-400 tabular-nums flex-shrink-0">{tag.item_count ?? 0}</span>
+                      <div className="flex items-center gap-0.5 flex-shrink-0">
+                        <button
+                          onClick={() => handleMove(index, -1)}
+                          disabled={index === 0 || busy === "reorder"}
+                          className="p-1 rounded text-gray-400 hover:bg-gray-100 disabled:opacity-30"
+                          title="上移"
+                        >
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleMove(index, 1)}
+                          disabled={index === tags.length - 1 || busy === "reorder"}
+                          className="p-1 rounded text-gray-400 hover:bg-gray-100 disabled:opacity-30 rotate-180"
+                          title="下移"
+                        >
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => { setEditingId(tag.id); setEditName(tag.name); setConfirmId(null); setMergingId(null); }}
+                          className="p-1 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+                          title="改名"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => {
+                            setMergingId(mergingId === tag.id ? null : tag.id);
+                            setMergeTarget("");
+                            setConfirmId(null);
+                            setEditingId(null);
+                          }}
+                          className="p-1 rounded text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
+                          title="合并到其它标签"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => { setConfirmId(tag.id); setMergingId(null); setEditingId(null); }}
+                          className="p-1 rounded text-gray-400 hover:text-red-500 hover:bg-red-50"
+                          title="删除标签"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {mergingId === tag.id && (
+                  <div className="mt-2 pl-6 flex items-center gap-2">
+                    <select
+                      value={mergeTarget}
+                      onChange={(e) => setMergeTarget(e.target.value)}
+                      className="flex-1 h-8 px-2 rounded-md border border-gray-200 bg-white text-sm"
+                    >
+                      <option value="">合并到…</option>
+                      {tags.filter((t) => String(t.id) !== String(tag.id)).map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}（{t.item_count ?? 0}）</option>
+                      ))}
+                    </select>
+                    <Button
+                      size="sm"
+                      onClick={() => handleMerge(tag)}
+                      disabled={!mergeTarget || busy === `merge-${tag.id}`}
+                      className="h-8"
+                    >
+                      合并
+                    </Button>
+                  </div>
+                )}
+
+                {confirmId === tag.id && (
+                  <div className="mt-2 pl-6 flex items-center gap-2 flex-wrap">
+                    <span className="text-xs text-gray-500">
+                      标签和任务、备忘共用，删除后会从它们上面一并移除（内容本身不删）
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => handleDelete(tag)}
+                      disabled={busy === `delete-${tag.id}`}
+                      className="h-7"
+                    >
+                      确认删除
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setConfirmId(null)} className="h-7">取消</Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <p className="text-xs text-gray-400 leading-relaxed">
+            标签与任务、备忘共用同一套（task_tags）：改名全局生效，合并会把引用搬到目标标签。
+            {untagged > 0 && ` 当前有 ${untagged} 条阅读没有标签。`}
           </p>
         </div>
       </DialogContent>

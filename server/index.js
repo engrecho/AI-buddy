@@ -2935,6 +2935,254 @@ app.post('/api/reading/categories/reorder', authMiddleware, async (req, res) => 
   }
 });
 
+// ════════════════════════════════════════════════════════════
+// 阅读标签（复用 task_tags 表，和任务/备忘共用同一套标签）
+// 阅读条目 reading_items.tags 存标签 id 数组
+// ════════════════════════════════════════════════════════════
+const READING_TAG_PALETTE = ['#6b7280', '#3b82f6', '#8b5cf6', '#ec4899', '#ef4444', '#f59e0b', '#10b981', '#14b8a6', '#0ea5e9', '#f97316'];
+
+function normalizeTagName(value) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, 50);
+}
+
+function newTagId() {
+  return Math.floor(1000000000 + Math.random() * 9000000000);
+}
+
+// 把条目上以「标签名」形式存的老数据换算成标签 id（幂等，读列表前兜底执行）
+async function normalizeReadingItemTags(userId) {
+  const [tags] = await pool.query('SELECT id, name FROM task_tags WHERE user_id = ?', [userId]);
+  const byName = new Map(tags.map((t) => [String(t.name).trim().toLowerCase(), Number(t.id)]));
+  let changedRows = 0;
+  const [rows] = await pool.query(
+    `SELECT id, tags FROM reading_items
+      WHERE user_id = ? AND deleted_at IS NULL AND tags IS NOT NULL AND JSON_LENGTH(tags) > 0`,
+    [userId]
+  );
+  for (const row of rows) {
+    let arr = row.tags;
+    if (typeof arr === 'string') {
+      try { arr = JSON.parse(arr); } catch { continue; }
+    }
+    if (!Array.isArray(arr)) continue;
+    const out = [];
+    let changed = false;
+    for (const el of arr) {
+      if (typeof el === 'string' && !/^\d+$/.test(el.trim())) {
+        const id = byName.get(el.trim().toLowerCase());
+        if (id) out.push(id);
+        changed = true;
+      } else {
+        const num = Number(el);
+        if (Number.isFinite(num)) {
+          out.push(num);
+        } else {
+          changed = true;
+        }
+      }
+    }
+    const deduped = [...new Set(out)];
+    if (!changed && deduped.length === arr.length) continue;
+    await pool.query('UPDATE reading_items SET tags = ? WHERE id = ? AND user_id = ?', [
+      JSON.stringify(deduped), row.id, userId,
+    ]);
+    changedRows += 1;
+  }
+  return changedRows;
+}
+
+async function listReadingTags(userId) {
+  const [rows] = await pool.query(
+    `SELECT t.id, t.name, t.color, COALESCE(t.sort_order, 0) AS sort_order,
+            (SELECT COUNT(*) FROM reading_items i
+              WHERE i.user_id = t.user_id AND i.deleted_at IS NULL
+                AND JSON_CONTAINS(i.tags, JSON_ARRAY(t.id))) AS item_count
+       FROM task_tags t
+      WHERE t.user_id = ?
+      ORDER BY COALESCE(t.sort_order, 0) ASC, t.id ASC`,
+    [userId]
+  );
+  const [[noneRow]] = await pool.query(
+    `SELECT COUNT(*) AS n FROM reading_items
+      WHERE user_id = ? AND deleted_at IS NULL AND (tags IS NULL OR JSON_LENGTH(tags) = 0)`,
+    [userId]
+  );
+  return {
+    tags: rows.map((r) => ({
+      id: Number(r.id),
+      name: r.name,
+      color: r.color || '#6b7280',
+      sort_order: Number(r.sort_order || 0),
+      item_count: Number(r.item_count || 0),
+    })),
+    untagged: Number(noneRow?.n || 0),
+  };
+}
+
+// 把某个标签 id 从所有引用它的 JSON 数组里替换/移除
+async function rewriteTagReferences(userId, fromId, toId) {
+  const tables = [
+    { table: 'tasks', column: 'tag_ids' },
+    { table: 'memos', column: 'tag_ids' },
+    { table: 'reading_items', column: 'tags' },
+  ];
+  let touched = 0;
+  for (const { table, column } of tables) {
+    const [rows] = await pool.query(
+      `SELECT id, \`${column}\` AS refs FROM \`${table}\`
+        WHERE user_id = ? AND \`${column}\` IS NOT NULL AND JSON_CONTAINS(\`${column}\`, JSON_ARRAY(?))`,
+      [userId, Number(fromId)]
+    );
+    for (const row of rows) {
+      let arr = row.refs;
+      if (typeof arr === 'string') {
+        try { arr = JSON.parse(arr); } catch { continue; }
+      }
+      if (!Array.isArray(arr)) continue;
+      const next = [];
+      for (const el of arr) {
+        const num = Number(el);
+        if (num === Number(fromId)) {
+          if (toId) next.push(Number(toId));
+        } else if (Number.isFinite(num)) {
+          next.push(num);
+        }
+      }
+      const deduped = [...new Set(next)];
+      await pool.query(`UPDATE \`${table}\` SET \`${column}\` = ? WHERE id = ? AND user_id = ?`, [
+        JSON.stringify(deduped), row.id, userId,
+      ]);
+      touched += 1;
+    }
+  }
+  return touched;
+}
+
+// 标签列表（含每个标签的阅读条目数、未打标签条目数）
+app.get('/api/reading/tags', authMiddleware, async (req, res) => {
+  try {
+    const normalized = await normalizeReadingItemTags(req.user.id);
+    const data = await listReadingTags(req.user.id);
+    return res.json({ data: { ...data, normalized }, error: null });
+  } catch (err) {
+    console.error('reading tags GET error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
+// 新建标签（同时可用于任务/备忘）
+app.post('/api/reading/tags', authMiddleware, async (req, res) => {
+  try {
+    const name = normalizeTagName(req.body?.name);
+    if (!name) return res.json({ data: null, error: { message: '标签名称不能为空' } });
+    const [dup] = await pool.query(
+      'SELECT id FROM task_tags WHERE user_id = ? AND LOWER(name) = LOWER(?)',
+      [req.user.id, name]
+    );
+    if (dup.length > 0) return res.json({ data: null, error: { message: '同名标签已存在' } });
+    const color = HEX_COLOR_RE.test(String(req.body?.color || '')) ? String(req.body.color) : null;
+    const [[maxRow]] = await pool.query(
+      'SELECT COALESCE(MAX(sort_order), 0) AS m FROM task_tags WHERE user_id = ?',
+      [req.user.id]
+    );
+    const nextOrder = Number(maxRow?.m || 0) + 1;
+    const finalColor = color || READING_TAG_PALETTE[nextOrder % READING_TAG_PALETTE.length];
+    const id = newTagId();
+    await pool.query('INSERT INTO task_tags (id, user_id, name, color, sort_order) VALUES (?, ?, ?, ?, ?)', [
+      id, req.user.id, name, finalColor, nextOrder,
+    ]);
+    const data = await listReadingTags(req.user.id);
+    return res.json({ data, error: null });
+  } catch (err) {
+    console.error('reading tags POST error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
+// 改标签：名称 / 颜色 / 排序（标签是 id 引用，改名不需级联）
+app.patch('/api/reading/tags/:id', authMiddleware, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) return res.json({ data: null, error: { message: 'id 必须是数字' } });
+  try {
+    const [rows] = await pool.query(
+      'SELECT id, name, color, COALESCE(sort_order, 0) AS sort_order FROM task_tags WHERE id = ? AND user_id = ?',
+      [id, req.user.id]
+    );
+    const current = rows[0];
+    if (!current) return res.json({ data: null, error: { message: '标签不存在或无权限' } });
+    const body = req.body || {};
+    const hasName = Object.prototype.hasOwnProperty.call(body, 'name');
+    const nextName = hasName ? normalizeTagName(body.name) : current.name;
+    if (!nextName) return res.json({ data: null, error: { message: '标签名称不能为空' } });
+    if (nextName.toLowerCase() !== String(current.name).toLowerCase()) {
+      const [dup] = await pool.query(
+        'SELECT id FROM task_tags WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id <> ?',
+        [req.user.id, nextName, id]
+      );
+      if (dup.length > 0) return res.json({ data: null, error: { message: '同名标签已存在，可用「合并」' } });
+    }
+    const nextColor = HEX_COLOR_RE.test(String(body.color || '')) ? String(body.color) : (current.color || '#6b7280');
+    const nextOrder = Number.isFinite(Number(body.sort_order)) && body.sort_order !== undefined && body.sort_order !== null
+      ? Number(body.sort_order)
+      : Number(current.sort_order || 0);
+    await pool.query(
+      'UPDATE task_tags SET name = ?, color = ?, sort_order = ? WHERE id = ? AND user_id = ?',
+      [nextName, nextColor, nextOrder, id, req.user.id]
+    );
+    const data = await listReadingTags(req.user.id);
+    return res.json({ data, error: null });
+  } catch (err) {
+    console.error('reading tags PATCH error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
+// 删除标签：?to=<标签id> 时把引用合并到目标标签，否则从所有内容上摘掉后删除
+app.delete('/api/reading/tags/:id', authMiddleware, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) return res.json({ data: null, error: { message: 'id 必须是数字' } });
+  try {
+    const [rows] = await pool.query('SELECT id, name FROM task_tags WHERE id = ? AND user_id = ?', [id, req.user.id]);
+    const current = rows[0];
+    if (!current) return res.json({ data: null, error: { message: '标签不存在或无权限' } });
+
+    const rawTarget = req.query.to ? String(req.query.to).trim() : '';
+    let toId = null;
+    if (rawTarget) {
+      const targetId = /^\d+$/.test(rawTarget) ? Number(rawTarget) : null;
+      if (!targetId) return res.json({ data: null, error: { message: '目标标签 id 非法' } });
+      if (targetId === id) return res.json({ data: null, error: { message: '不能合并到自己' } });
+      const [targets] = await pool.query('SELECT id FROM task_tags WHERE id = ? AND user_id = ?', [targetId, req.user.id]);
+      if (targets.length === 0) return res.json({ data: null, error: { message: '目标标签不存在' } });
+      toId = targetId;
+    }
+
+    const touched = await rewriteTagReferences(req.user.id, id, toId);
+    await pool.query('DELETE FROM task_tags WHERE id = ? AND user_id = ?', [id, req.user.id]);
+    const data = await listReadingTags(req.user.id);
+    return res.json({ data: { touched_rows: touched, merged_to: toId, ...data }, error: null });
+  } catch (err) {
+    console.error('reading tags DELETE error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
+// 标签排序：body { ids: [按新顺序排列的标签 id] }
+app.post('/api/reading/tags/reorder', authMiddleware, async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((v) => parseInt(v, 10)).filter(Number.isFinite) : [];
+    if (ids.length === 0) return res.json({ data: null, error: { message: 'ids 不能为空' } });
+    for (let i = 0; i < ids.length; i += 1) {
+      await pool.query('UPDATE task_tags SET sort_order = ? WHERE id = ? AND user_id = ?', [i + 1, ids[i], req.user.id]);
+    }
+    const data = await listReadingTags(req.user.id);
+    return res.json({ data, error: null });
+  } catch (err) {
+    console.error('reading tags reorder error:', err);
+    return res.json({ data: null, error: { message: err.message } });
+  }
+});
+
 // SELECT
 app.get('/api/:table', requireAuthForBusinessTable, async (req, res) => {
   const { table } = req.params;
@@ -4058,8 +4306,26 @@ async function ensureHealthProfileMemberColumn() {
   console.log('health_profiles.member_id column ensured');
 }
 
+// 标签排序字段（阅读/任务共用 task_tags，排序仅在阅读侧栏使用）
+async function ensureTaskTagSortOrder() {
+  const [[{ cnt }]] = await pool.query(
+    `SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'task_tags'
+       AND COLUMN_NAME = 'sort_order'`
+  );
+  if (cnt > 0) return;
+  await pool.query('ALTER TABLE `task_tags` ADD COLUMN `sort_order` int(11) NOT NULL DEFAULT 0');
+  console.log('task_tags.sort_order column ensured');
+}
+
 // ── 启动服务器 ──────────────────────────────────────────────
-Promise.all([ensureVisitMedicationsTable(), ensureHealthProfileMemberColumn(), ensureVisitSharesTable(pool)])
+Promise.all([
+  ensureVisitMedicationsTable(),
+  ensureHealthProfileMemberColumn(),
+  ensureVisitSharesTable(pool),
+  ensureTaskTagSortOrder(),
+])
   .then(() => console.log('db schema ready'))
   .catch(err => console.error('db init failed:', err.message))
   .finally(() => {
