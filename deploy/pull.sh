@@ -192,8 +192,12 @@ log ""
 log "[2.2] 构建前端..."
 step_begin
 if yarn build 2>>"$LOG_FILE"; then
+  # 修复构建产物权限：root 下若继承 umask 077，nginx(www) 读不到 index.html 会直接 403
+  chmod 755 "$PROJECT_DIR/build" 2>/dev/null
+  find "$PROJECT_DIR/build" -type d -exec chmod 755 {} + 2>/dev/null
+  find "$PROJECT_DIR/build" -type f -exec chmod 644 {} + 2>/dev/null
   log "  ✓ 构建完成"
-  log "  build 目录: $(ls "$PROJECT_DIR/build/" 2>/dev/null | head -5 | tr '\n' ' ')"
+  log "  build 权限: $(stat -c '%A' "$PROJECT_DIR/build/index.html" 2>/dev/null)"
   step_done "build_frontend" "success"
 else
   log "  ✗ 构建失败（继续执行后续步骤）"
